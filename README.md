@@ -406,10 +406,8 @@ the rest still runs on the committed outputs.
 
 ## Working with AI assistants
 
-`AGENTS.md` tells AI tools (Claude Code, Codex, Copilot, Posit Assistant and
-others) how the project works and which commands to run; `CLAUDE.md` points
-Claude Code to it. An assistant needs no editor: the commands above are the
-whole workflow.
+[`AGENTS.md`](AGENTS.md) explains how the project works and which commands
+to run. AI assistants can use the entire workflow from a terminal.
 
 ## Troubleshooting
 
@@ -448,6 +446,9 @@ The template itself is under [MIT No Attribution](LICENSE): copy, change and
 relicense it freely, with no notice to keep. Projects made from it start
 without a license (see [Start a new project](#start-a-new-project)).
 
-To cite the template, use GitHub's **Cite this repository** button
-([CITATION.cff](CITATION.cff)); each release is archived with a DOI on
-[Zenodo](https://zenodo.org).
+## Citation
+
+To cite the template across all versions, use the Zenodo DOI
+[10.5281/zenodo.25134840](https://doi.org/10.5281/zenodo.25134840).
+GitHub's **Cite this repository** button uses [CITATION.cff](CITATION.cff).
+To cite a specific release, use its own DOI on Zenodo.

@@ -12,6 +12,7 @@ authors:
   - family-names: Duarte
     given-names: Marcos
 repository-code: "https://github.com/demotu/litprog-template"
+doi: "10.5281/zenodo.25134840"
 license: MIT-0
 keywords:
   - literate programming
