@@ -447,3 +447,7 @@ The workflow generalizes
 The template itself is under [MIT No Attribution](LICENSE): copy, change and
 relicense it freely, with no notice to keep. Projects made from it start
 without a license (see [Start a new project](#start-a-new-project)).
+
+To cite the template, use GitHub's **Cite this repository** button
+([CITATION.cff](CITATION.cff)); each release is archived with a DOI on
+[Zenodo](https://zenodo.org).

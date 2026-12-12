@@ -17,6 +17,7 @@ if not SCRIPT.exists():  # deleted after renaming, as the script allows
 _names = runpy.run_path(str(SCRIPT))
 OLD_NAME, OLD_PACKAGE = _names["OLD_NAME"], _names["OLD_PACKAGE"]
 TEMPLATE_LICENSE = _names["TEMPLATE_LICENSE"]
+TEMPLATE_REPOSITORY = _names["TEMPLATE_REPOSITORY"]
 
 # Some tests check the template itself; projects made from it skip them.
 template_only = pytest.mark.skipif(
@@ -37,6 +38,11 @@ def test_rename_updates_names_and_package(tmp_path):
     write(tmp_path, "notebooks/analysis.py", f"from {OLD_PACKAGE}.analysis import x\n")
     write(tmp_path, "document/_build/search.json", f'"{OLD_PACKAGE} stays"\n')
     write(tmp_path, "LICENSE", f"{TEMPLATE_LICENSE}\n\nCopyright (c) 2026\n")
+    write(
+        tmp_path,
+        "CITATION.cff",
+        f'cff-version: 1.2.0\nrepository-code: "{TEMPLATE_REPOSITORY}"\n',
+    )
     script = write(tmp_path, "scripts/rename_project.py", "")
     shutil.copy(SCRIPT, script)
 
@@ -60,12 +66,16 @@ def test_rename_updates_names_and_package(tmp_path):
     # The template's license is not the project's: the project picks its own.
     assert not (tmp_path / "LICENSE").exists()
     assert "license" in first.stdout.lower()
+    # Its citation file describes the template, not the project.
+    assert not (tmp_path / "CITATION.cff").exists()
     assert run().returncode != 0
 
 
-def test_rename_keeps_a_license_the_user_chose(tmp_path):
+def test_rename_keeps_a_license_and_citation_the_user_chose(tmp_path):
     write(tmp_path, f"src/{OLD_PACKAGE}/__init__.py", "")
     write(tmp_path, "LICENSE", "Creative Commons Attribution 4.0 International\n")
+    citation = 'cff-version: 1.2.0\ntitle: "My thesis"\n'
+    write(tmp_path, "CITATION.cff", citation)
     script = write(tmp_path, "scripts/rename_project.py", "")
     shutil.copy(SCRIPT, script)
     result = subprocess.run(
@@ -76,12 +86,25 @@ def test_rename_keeps_a_license_the_user_chose(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "LICENSE").read_text().startswith("Creative Commons")
+    assert (tmp_path / "CITATION.cff").read_text() == citation
 
 
 @template_only
 def test_template_license_asks_for_no_attribution():
     """MIT No Attribution: projects can drop it without keeping any notice."""
     assert (REPO / "LICENSE").read_text().startswith("MIT No Attribution\n")
+
+
+@template_only
+def test_template_citation_is_valid_and_matches_the_license():
+    """CITATION.cff feeds GitHub's citation button and Zenodo's record."""
+    import yaml
+
+    citation = yaml.safe_load((REPO / "CITATION.cff").read_text(encoding="utf-8"))
+    for key in ("cff-version", "message", "title", "authors"):
+        assert citation.get(key), key
+    assert citation["license"] == "MIT-0"
+    assert citation["repository-code"] == TEMPLATE_REPOSITORY
 
 
 @template_only

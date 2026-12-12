@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this template, please cite it as below."
+type: software
+title: "litprog-template: a literate-programming template with marimo, Quarto and uv"
+abstract: >-
+  Starter repository for papers, reports, theses and course notes. marimo
+  notebooks compute every number, table and figure and write them to files;
+  Quarto only typesets them into PDF, Word and HTML. uv manages Python, the
+  libraries and Quarto, and a checker flags outputs that are out of date with
+  the notebooks, the code or the libraries.
+authors:
+  - family-names: Duarte
+    given-names: Marcos
+repository-code: "https://github.com/demotu/litprog-template"
+license: MIT-0
+keywords:
+  - literate programming
+  - reproducible research
+  - marimo
+  - Quarto
+  - uv
+  - Python

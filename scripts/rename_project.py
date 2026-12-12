@@ -5,8 +5,8 @@ Run once, from the project root, right after copying the template:
     uv run --no-project python scripts/rename_project.py new-project-name
 
 It also deletes the template's LICENSE (MIT No Attribution, so nothing has to
-be kept): your project starts without a license, and you choose its own. A
-LICENSE you already replaced is left alone.
+be kept) and CITATION.cff: your project starts without a license, and you
+choose its own. Files you already replaced are left alone.
 
 Then run `uv sync` and `uv run doc-compute` (the notebooks import the
 package, so their outputs need recomputing). You can delete this script
@@ -21,6 +21,7 @@ from pathlib import Path
 OLD_NAME = "my-project"  # distribution name, in pyproject.toml and docs
 OLD_PACKAGE = "my_project"  # import name, the folder under src/
 TEMPLATE_LICENSE = "MIT No Attribution"  # first line of the template's LICENSE
+TEMPLATE_REPOSITORY = "https://github.com/demotu/litprog-template"
 
 SKIP_DIRS = {
     ".git",
@@ -88,6 +89,12 @@ def main() -> None:
         if first_line.strip() == TEMPLATE_LICENSE:
             license_file.unlink()
             print("removed  LICENSE (the template's; your project has no license yet)")
+
+    citation_file = root / "CITATION.cff"
+    if citation_file.is_file():
+        if TEMPLATE_REPOSITORY in citation_file.read_text(encoding="utf-8"):
+            citation_file.unlink()
+            print("removed  CITATION.cff (it cites the template, not your project)")
 
     print("\nNext: run `uv sync`, then `uv run doc-compute`.")
     print("Choose a license for your project, if any: https://choosealicense.com")
