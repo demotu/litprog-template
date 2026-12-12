@@ -9,6 +9,7 @@ package, so their outputs need recomputing). You can delete this script
 afterwards.
 """
 
+import keyword
 import re
 import sys
 from pathlib import Path
@@ -34,12 +35,22 @@ def main() -> None:
         sys.exit(__doc__)
 
     new_name = sys.argv[1].strip().lower().replace("_", "-")
-    if not re.fullmatch(r"[a-z][a-z0-9-]*[a-z0-9]", new_name):
+    if (
+        not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", new_name)
+        or len(new_name) < 2
+    ):
         sys.exit(
-            f"Invalid name {new_name!r}: use lowercase letters, digits and "
-            "hyphens, starting with a letter."
+            f"Invalid name {new_name!r}: use at least two lowercase letters, digits "
+            "and single hyphens, starting with a letter."
         )
+    if new_name == OLD_NAME:
+        sys.exit(f"Project is already named {OLD_NAME!r}; choose a different name.")
     new_package = new_name.replace("-", "_")
+    if keyword.iskeyword(new_package):
+        sys.exit(
+            f"Invalid name {new_name!r}: {new_package!r} is a Python keyword "
+            "and cannot be used as a package name."
+        )
 
     root = Path(__file__).resolve().parents[1]
     this_script = Path(__file__).resolve()

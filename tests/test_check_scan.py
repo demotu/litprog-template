@@ -2,9 +2,11 @@ from conftest import write
 
 from my_project.check import (
     bibliography_keys,
+    count_words,
     documents,
     expand_includes,
     find_citation_keys,
+    find_crossref_keys,
     find_figure_paths,
     find_includes,
     find_labels,
@@ -130,3 +132,70 @@ def test_figure_path_with_spaces():
 def test_builtin_crossref_types_are_not_citations():
     text = "@def-mean @exm-one @lem-a @nte-tip @wrn-x @sol-1 @rem-z"
     assert find_citation_keys(text) == set()
+
+
+def test_crlf_code_fences_and_refs_are_stripped():
+    text = (
+        "One two.\r\n\r\n```python\r\n@decorator\r\ndef f(): pass\r\n```\r\n\r\n"
+        "::: {#refs}\r\nIgnored ref\r\n:::\r\n"
+    )
+    assert find_citation_keys(text) == set()
+    assert count_words(text) == 2
+
+
+def test_bom_in_bib_and_front_matter(tmp_path):
+    bib = tmp_path / "refs.bib"
+    bib.write_bytes(b"\xef\xbb\xbf@article{first2020,\n title={A}\n}\n")
+    assert bibliography_keys([bib]) == {"first2020"}
+    meta, body = split_front_matter("\ufeff---\ntitle: BOM\n...\nBody\n")
+    assert meta == {"title": "BOM"} and body.strip() == "Body"
+
+
+def test_csl_json_and_yaml_bibliographies(tmp_path):
+    j = write(tmp_path, "refs.json", '[{"id": "knuth1984"}, {"id": "smith2020"}]')
+    y = write(tmp_path, "refs.yml", "references:\n  - id: jones2021\n")
+    assert bibliography_keys([j, y]) == {"knuth1984", "smith2020", "jones2021"}
+
+
+def test_math_style_and_numbered_examples_ignored():
+    text = (
+        "$$a @b { #fake }$$ <style>p { color: #abc; }</style>\n\n"
+        "(@ex1) First example.\n\nSee (@ex1) and @fig-one and [@real].\n"
+    )
+    assert find_citation_keys(text) == {"real"}
+    assert find_crossref_keys(text) == {"fig-one"}
+    assert find_labels(text) == []
+
+
+def test_expand_includes_cycles_and_root_relative(tmp_path):
+    write(tmp_path, "a.qmd", "A {{< include /sub/b.qmd >}}")
+    write(tmp_path, "sub/b.qmd", "B {{< include /a.qmd >}}")
+    cycles: list[str] = []
+    expanded = expand_includes(
+        (tmp_path / "a.qmd").read_text(),
+        tmp_path,
+        doc_dir=tmp_path,
+        _stack=frozenset({(tmp_path / "a.qmd").resolve()}),
+        cycles=cycles,
+    )
+    assert expanded == "A B "
+    assert cycles == ["/a.qmd"]
+
+
+def test_documents_handles_null_appendices_and_exclusions(project):
+    write(
+        project,
+        "document/_quarto.yml",
+        "project:\n  type: book\nbook:\n  chapters: [index.qmd]\n  appendices:\n",
+    )
+    assert [p.name for p in documents(load_settings(project))] == ["index.qmd"]
+
+    write(
+        project,
+        "document/_quarto.yml",
+        'project:\n  render: ["!draft.qmd", "!wip/"]\n',
+    )
+    write(project, "document/index.qmd", "x")
+    write(project, "document/draft.qmd", "y")
+    write(project, "document/wip/notes.qmd", "z")
+    assert [p.name for p in documents(load_settings(project))] == ["index.qmd"]

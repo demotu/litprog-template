@@ -9,14 +9,14 @@ const note = (reason: string) =>
 
 try {
   const result = await new Deno.Command("uv", {
-    args: ["run", "--quiet", "doc-check", "--pre-render"],
+    args: ["run", "--no-sync", "--quiet", "doc-check", "--pre-render"],
     stdout: "piped",
     stderr: "piped",
   }).output();
   const out = new TextDecoder().decode(result.stdout).trim();
   if (out) console.log(out);
   if (!result.success) {
-    const err = new TextDecoder().decode(result.stderr).trim().split("\n")[0];
+    const err = new TextDecoder().decode(result.stderr).trim().split(/\r?\n/)[0];
     note(`uv exited with code ${result.code}${err ? `: ${err}` : ""}`);
   }
 } catch (error) {

@@ -6,6 +6,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   checks:
     strategy:
@@ -35,8 +38,11 @@ jobs:
       # between systems, so only missing or extra figure files fail.
       # (--intent-to-add makes new, uncommitted outputs show up in the diff.)
       - name: Outputs match the committed ones
+        shell: bash
         run: |
-          git add --intent-to-add -- document/generated
+          if [ -d document/generated ]; then
+            git add --intent-to-add -- document/generated
+          fi
           git diff --exit-code HEAD -- document/_variables.yml "document/generated/*/tables/*"
           git diff --exit-code --diff-filter=AD HEAD -- "document/generated/*/figures/*"
       - name: Render

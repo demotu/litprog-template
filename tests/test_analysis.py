@@ -1,6 +1,10 @@
 import pandas as pd
 
-from my_project.analysis import load_measurements, monthly_means, summarize_by_site
+from my_project.analysis import (
+    load_measurements,
+    monthly_means,
+    summarize_by_site,
+)
 from my_project.plots import plot_distribution, plot_timeseries
 
 
@@ -27,6 +31,18 @@ def test_plot_timeseries_draws_one_line_per_site():
     df = load_measurements()
     fig = plot_timeseries(df)
     assert len(fig.axes[0].lines) == df["site"].nunique()
+
+
+def test_plot_timeseries_sorts_dates():
+    df = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2026-01-03", "2026-01-01", "2026-01-02"]),
+            "site": ["a", "a", "a"],
+            "temperature_c": [3.0, 1.0, 2.0],
+        }
+    )
+    fig = plot_timeseries(df)
+    assert list(fig.axes[0].lines[0].get_ydata()) == [1.0, 2.0, 3.0]
 
 
 def test_monthly_means_shape_and_order():

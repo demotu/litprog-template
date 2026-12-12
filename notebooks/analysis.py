@@ -8,14 +8,24 @@ app = marimo.App(width="medium")
 def _():
     import marimo as mo
 
-    from my_project.analysis import load_measurements, summarize_by_site
-    from my_project.literate import Table, configure_matplotlib, export, fmt
+    from my_project.analysis import (
+        MONTH_NAMES,
+        load_measurements,
+        summarize_by_site,
+    )
+    from my_project.literate import (
+        Table,
+        configure_matplotlib,
+        export,
+        fmt,
+    )
     from my_project.paths import DATA_RAW
     from my_project.plots import plot_timeseries
 
     configure_matplotlib()  # reproducible figure files
     return (
         DATA_RAW,
+        MONTH_NAMES,
         Table,
         export,
         fmt,
@@ -32,7 +42,7 @@ def _(mo):
     # Analysis for the main document
 
     This notebook computes every number, table and figure that
-    `document/index.qmd` shows. The code it calls lives in `src/my_project/`
+    `document/index.qmd` shows. Its reusable code lives in `src/my_project/`
     and is tested. The last cell publishes the results with one `export(...)`
     call; Quarto then only typesets them.
 
@@ -65,7 +75,7 @@ def _(df, plot_timeseries):
 
 
 @app.cell
-def _(df, fmt, summary):
+def _(MONTH_NAMES, df, fmt, summary):
     # Every value is the text to print: the document never formats numbers.
     _start, _end = df["date"].min(), df["date"].max()
     _warmest = summary.loc[summary["mean"].idxmax()]
@@ -74,8 +84,8 @@ def _(df, fmt, summary):
         "n_sites": fmt(df["site"].nunique()),
         "n_days": fmt(df["date"].nunique()),
         "n_records": fmt(len(df)),
-        "period_start": f"{_start.day} {_start.month_name()} {_start.year}",
-        "period_end": f"{_end.day} {_end.month_name()} {_end.year}",
+        "period_start": f"{_start.day} {MONTH_NAMES[_start.month - 1]} {_start.year}",
+        "period_end": f"{_end.day} {MONTH_NAMES[_end.month - 1]} {_end.year}",
         "mean_overall": fmt(df["temperature_c"].mean(), 1),
         "warmest_site": _warmest["site"],
         "warmest_mean": fmt(_warmest["mean"], 1),

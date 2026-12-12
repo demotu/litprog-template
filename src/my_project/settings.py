@@ -3,10 +3,10 @@
 Every setting has a default, so the table is optional:
 
     [tool.doc-check]
-    document = "document"                       # the Quarto project folder
-    notebooks = ["notebooks/analysis.py", ...]  # notebooks that publish results
-    package = "src/my_project"                  # code whose changes outdate results
-    max-words = 3000                            # optional limits (warnings)
+    document = "document"
+    notebooks = ["notebooks/analysis.py", ...]
+    package = "src/my_project"
+    max-words = 3000
     max-abstract-words = 150
     max-display-items = 6
 """
@@ -15,6 +15,7 @@ import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]*")
 RESERVED_NAMES = frozenset({"provenance"})
@@ -33,6 +34,11 @@ class Settings:
     max_display_items: int | None = None
 
 
+def normalize_package_name(name: str) -> str:
+    """PEP 503 normalized distribution name, matching uv.lock entries."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
 def find_root(start: Path | None = None) -> Path:
     """The closest folder at or above `start` (default: cwd) with a pyproject.toml."""
     start = (start or Path.cwd()).resolve()
@@ -42,23 +48,68 @@ def find_root(start: Path | None = None) -> Path:
     raise FileNotFoundError(f"No pyproject.toml found in {start} or its parents.")
 
 
+def _expect_str(value: Any, key: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"[tool.doc-check] {key} must be a string.")
+    return value
+
+
+def _expect_optional_int(value: Any, key: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"[tool.doc-check] {key} must be a non-negative integer.")
+    return value
+
+
 def load_settings(root: Path | None = None) -> Settings:
     """Read the settings of the project at `root` (default: found from cwd)."""
     root = (root or find_root()).resolve()
     with (root / "pyproject.toml").open("rb") as f:
         data = tomllib.load(f)
-    project_name = data.get("project", {}).get("name", root.name)
+    project = data.get("project", {})
+    if not isinstance(project, dict):
+        raise ValueError("[project] in pyproject.toml must be a table.")
+    project_name = _expect_str(project.get("name", root.name), "project.name")
     tool = data.get("tool", {}).get("doc-check", {})
-    package = tool.get("package", f"src/{project_name.replace('-', '_')}")
+    if not isinstance(tool, dict):
+        raise ValueError("[tool.doc-check] in pyproject.toml must be a table.")
+    document = _expect_str(tool.get("document", "document"), "document")
+    package = _expect_str(
+        tool.get("package", f"src/{project_name.replace('-', '_')}"), "package"
+    )
+    raw_notebooks = tool.get("notebooks", DEFAULT_NOTEBOOKS)
+    if isinstance(raw_notebooks, str) or not isinstance(raw_notebooks, list | tuple):
+        raise ValueError(
+            "[tool.doc-check] notebooks must be a list of paths, "
+            'e.g. ["notebooks/analysis.py"].'
+        )
+    notebooks: list[Path] = []
+    seen_names: dict[str, str] = {}
+    for nb in raw_notebooks:
+        nb_str = _expect_str(nb, "notebooks entry")
+        nb_path = root / nb_str
+        name = notebook_name(nb_path)
+        if name in seen_names:
+            raise ValueError(
+                f"Duplicate notebook name {name!r} in [tool.doc-check] notebooks: "
+                f"{seen_names[name]} and {nb_str}."
+            )
+        seen_names[name] = nb_str
+        notebooks.append(nb_path)
     return Settings(
         root=root,
-        document_dir=root / tool.get("document", "document"),
-        notebooks=tuple(root / nb for nb in tool.get("notebooks", DEFAULT_NOTEBOOKS)),
+        document_dir=root / document,
+        notebooks=tuple(notebooks),
         package_dir=root / package,
         project_name=project_name,
-        max_words=tool.get("max-words"),
-        max_abstract_words=tool.get("max-abstract-words"),
-        max_display_items=tool.get("max-display-items"),
+        max_words=_expect_optional_int(tool.get("max-words"), "max-words"),
+        max_abstract_words=_expect_optional_int(
+            tool.get("max-abstract-words"), "max-abstract-words"
+        ),
+        max_display_items=_expect_optional_int(
+            tool.get("max-display-items"), "max-display-items"
+        ),
     )
 
 

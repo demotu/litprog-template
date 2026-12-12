@@ -3,7 +3,12 @@ from pathlib import Path
 import pytest
 from conftest import write
 
-from my_project.settings import find_root, load_settings, notebook_name
+from my_project.settings import (
+    find_root,
+    load_settings,
+    normalize_package_name,
+    notebook_name,
+)
 
 
 def test_load_settings_reads_tool_table(project):
@@ -44,3 +49,38 @@ def test_notebook_name_rejects(name):
 
 def test_notebook_name_accepts():
     assert notebook_name(Path("notebooks/chapter_2.py")) == "chapter_2"
+
+
+def test_normalize_package_name():
+    assert normalize_package_name("My_Project.Demo") == "my-project-demo"
+
+
+def test_load_settings_rejects_duplicate_notebook_names(tmp_path):
+    write(
+        tmp_path,
+        "pyproject.toml",
+        '[project]\nname = "demo"\n[tool.doc-check]\n'
+        'notebooks = ["notebooks/a/run.py", "notebooks/b/run.py"]\n',
+    )
+    with pytest.raises(ValueError, match="Duplicate notebook name"):
+        load_settings(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'notebooks = "notebooks/one.py"',
+        'max-words = "3000"',
+        "max-words = true",
+        "max-words = -5",
+        "document = 123",
+    ],
+)
+def test_load_settings_validates_types(tmp_path, line):
+    write(
+        tmp_path,
+        "pyproject.toml",
+        f'[project]\nname = "demo"\n[tool.doc-check]\n{line}\n',
+    )
+    with pytest.raises(ValueError):
+        load_settings(tmp_path)

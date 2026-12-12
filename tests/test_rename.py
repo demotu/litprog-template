@@ -55,3 +55,56 @@ def test_this_test_survives_the_rename():
     """The rename rewrites every .py file, this one included."""
     text = Path(__file__).read_text(encoding="utf-8")
     assert OLD_PACKAGE not in text and OLD_NAME not in text
+
+
+@pytest.mark.parametrize("bad_name", ["class", "my--study", "a", OLD_NAME])
+def test_rename_rejects_invalid_names(tmp_path, bad_name):
+    write(tmp_path, f"src/{OLD_PACKAGE}/__init__.py", "")
+    script = write(tmp_path, "scripts/rename_project.py", "")
+    shutil.copy(SCRIPT, script)
+    result = subprocess.run(
+        [sys.executable, "scripts/rename_project.py", bad_name],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+
+
+def test_renamed_repo_stays_ruff_clean(tmp_path):
+    if not (REPO / "src" / OLD_PACKAGE).is_dir():
+        pytest.skip("project has already been renamed")
+    ruff = shutil.which("ruff")
+    if ruff is None:
+        pytest.skip("ruff is not installed")
+    dst = tmp_path / "repo"
+    shutil.copytree(
+        REPO,
+        dst,
+        ignore=shutil.ignore_patterns(
+            ".git",
+            ".venv",
+            "__pycache__",
+            ".pytest_cache",
+            ".ruff_cache",
+            ".quarto",
+            "_build",
+            "__marimo__",
+            ".DS_Store",
+        ),
+    )
+    renamed = subprocess.run(
+        [sys.executable, "scripts/rename_project.py", "temperature-study"],
+        cwd=dst,
+        capture_output=True,
+        text=True,
+    )
+    assert renamed.returncode == 0, renamed.stderr
+    checked = subprocess.run(
+        [ruff, "check", "."], cwd=dst, capture_output=True, text=True
+    )
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    formatted = subprocess.run(
+        [ruff, "format", "--check", "."], cwd=dst, capture_output=True, text=True
+    )
+    assert formatted.returncode == 0, formatted.stdout + formatted.stderr

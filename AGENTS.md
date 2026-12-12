@@ -91,6 +91,7 @@ interactive servers for humans; don't run them unless asked.
     ```bash
     uv run ruff check
     uv run ruff format --check
+    uv run marimo check notebooks
     uv run pytest
     uv run doc-compute
     uv run quarto render document

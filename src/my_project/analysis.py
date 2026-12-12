@@ -38,7 +38,6 @@ def summarize_by_site(df: pd.DataFrame) -> pd.DataFrame:
     summary = (
         df.groupby("site")["temperature_c"]
         .agg(days="count", mean="mean", min="min", max="max")
-        .round(1)
         .reset_index()
     )
     return summary

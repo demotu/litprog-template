@@ -2,7 +2,12 @@ import pandas as pd
 import pytest
 from matplotlib.figure import Figure
 
-from my_project.literate import Table, export, read_variables, variables_path
+from my_project.literate import (
+    Table,
+    export,
+    read_variables,
+    variables_path,
+)
 from my_project.settings import load_settings
 
 
@@ -124,5 +129,30 @@ def test_input_through_a_symlinked_folder(s, one, tmp_path):
     except OSError:
         pytest.skip("cannot create symlinks here")
     export(one, {}, inputs=["data/linked/data.csv"], settings=s)
+    prov = read_variables(variables_path(s))["one"]["provenance"]
+    assert list(prov["inputs"]) == ["data/linked/data.csv"]
+
+
+def test_export_preserves_previous_outputs_on_failure(s, one, df):
+    export(one, {"n": "1"}, tables={"keep": Table(df, "Keep.")}, settings=s)
+    tbl = s.document_dir / "generated" / "one" / "tables" / "tbl_keep.qmd"
+    assert tbl.exists()
+    with pytest.raises(AttributeError):
+        export(one, {"n": "2"}, tables={"bad": Table("not-a-df", "Bad.")}, settings=s)
+    assert tbl.exists()
+    assert read_variables(variables_path(s))["one"]["n"] == "1"
+
+
+def test_input_through_symlinked_root_and_linked_data(s, one, tmp_path):
+    target = tmp_path / "shared_data"
+    target.mkdir()
+    (target / "data.csv").write_text("a\n1\n")
+    root_link = tmp_path / "root_link"
+    try:
+        root_link.symlink_to(s.root, target_is_directory=True)
+        (s.root / "data" / "linked").symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("cannot create symlinks here")
+    export(one, {}, inputs=[root_link / "data" / "linked" / "data.csv"], settings=s)
     prov = read_variables(variables_path(s))["one"]["provenance"]
     assert list(prov["inputs"]) == ["data/linked/data.csv"]

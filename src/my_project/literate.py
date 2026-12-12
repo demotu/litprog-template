@@ -6,26 +6,31 @@ tables and figures into the Quarto project, together with the hashes
 """
 
 import hashlib
+import math
 import os
+import re
 import shutil
 import tomllib
+import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
-from pandas.api.types import is_bool_dtype, is_integer_dtype, is_numeric_dtype
 
 from my_project.settings import (
     NAME_PATTERN,
     Settings,
     find_root,
     load_settings,
+    normalize_package_name,
     notebook_name,
 )
 
 HASH_LENGTH = 16
+_HASH_CHUNK_SIZE = 65536
+_NEWLINE_RE = re.compile(r"\r\n|\r|\n")
 
 # Modules whose changes cannot alter results, so they don't outdate outputs.
 NON_RESULT_MODULES = ("check.py", "compute.py")
@@ -41,21 +46,42 @@ def content_hash(data: bytes) -> str:
 
 
 def file_hash(path: Path) -> str:
-    return content_hash(Path(path).read_bytes())
+    """Streamed SHA-256 of `path`, matching `content_hash` in constant memory."""
+    digest = hashlib.sha256()
+    pending_cr = False
+    with Path(path).open("rb") as f:
+        while chunk := f.read(_HASH_CHUNK_SIZE):
+            if pending_cr:
+                if chunk.startswith(b"\n"):
+                    digest.update(b"\n")
+                    chunk = chunk[1:]
+                else:
+                    digest.update(b"\r")
+                pending_cr = False
+            if chunk.endswith(b"\r"):
+                pending_cr = True
+                chunk = chunk[:-1]
+            digest.update(chunk.replace(b"\r\n", b"\n"))
+    if pending_cr:
+        digest.update(b"\r")
+    return digest.hexdigest()[:HASH_LENGTH]
 
 
 def code_hash(package_dir: Path, exclude: Iterable[str] = NON_RESULT_MODULES) -> str:
     """One hash over the package's Python files that can change results."""
-    excluded = set(exclude)
+    if not package_dir.is_dir():
+        raise FileNotFoundError(f"Package directory {package_dir} does not exist.")
+    excluded = {Path(item).as_posix() for item in exclude}
     digest = hashlib.sha256()
     # Sorted as POSIX strings: Windows would sort Path objects ignoring case.
     files = sorted(
         package_dir.rglob("*.py"), key=lambda p: p.relative_to(package_dir).as_posix()
     )
     for path in files:
-        if path.name in excluded or "__pycache__" in path.parts:
+        rel = path.relative_to(package_dir).as_posix()
+        if rel in excluded or "__pycache__" in path.parts:
             continue
-        digest.update(path.relative_to(package_dir).as_posix().encode())
+        digest.update(rel.encode())
         digest.update(b"\0" + file_hash(path).encode() + b"\0")
     return digest.hexdigest()[:HASH_LENGTH]
 
@@ -70,20 +96,23 @@ def dependencies_hash(lockfile: Path, project_name: str) -> str:
         packages = tomllib.load(f).get("package", [])
     by_name: dict[str, list[dict[str, Any]]] = {}
     for package in packages:
-        by_name.setdefault(package["name"], []).append(package)
+        by_name.setdefault(normalize_package_name(package["name"]), []).append(package)
 
     seen: set[str] = set()
     pinned: set[str] = set()
-    queue = [entry for p in by_name.get(project_name, []) for entry in _deps(p, ())]
+    root_name = normalize_package_name(project_name)
+    queue = [entry for p in by_name.get(root_name, []) for entry in _deps(p, ())]
     while queue:
         entry = queue.pop()
-        key = f"{entry['name']}[{','.join(entry.get('extra', []))}]"
+        dep_name = normalize_package_name(entry["name"])
+        extras = sorted(entry.get("extra", []))
+        key = f"{dep_name}[{','.join(extras)}]"
         if key in seen:
             continue
         seen.add(key)
-        for package in by_name.get(entry["name"], []):
+        for package in by_name.get(dep_name, []):
             pinned.add(f"{package['name']}=={package.get('version', '')}")
-            queue.extend(_deps(package, entry.get("extra", [])))
+            queue.extend(_deps(package, extras))
     return content_hash("\n".join(sorted(pinned)).encode())
 
 
@@ -99,12 +128,23 @@ def _relative(path: Path, root: Path) -> str:
     """The path relative to the project root, or absolute if it is outside.
 
     Symbolic links are kept as written first, so data/raw linked to a shared
-    drive still records as data/raw/...
+    drive still records as data/raw/... even if the workspace root itself sits
+    under a symlinked parent (e.g. /tmp -> /private/tmp on macOS).
     """
-    for candidate in (Path(os.path.abspath(path)), Path(path).resolve()):
-        if candidate.is_relative_to(root):
-            return candidate.relative_to(root).as_posix()
-    return Path(path).resolve().as_posix()
+    resolved_root = root.resolve()
+    abs_path = Path(os.path.abspath(path))
+    if abs_path.is_relative_to(resolved_root):
+        return abs_path.relative_to(resolved_root).as_posix()
+    for parent in abs_path.parents:
+        try:
+            if parent.resolve() == resolved_root:
+                return abs_path.relative_to(parent).as_posix()
+        except OSError:
+            continue
+    resolved = Path(path).resolve()
+    if resolved.is_relative_to(resolved_root):
+        return resolved.relative_to(resolved_root).as_posix()
+    return resolved.as_posix()
 
 
 def provenance(
@@ -126,7 +166,11 @@ def provenance(
 
 
 def stale_reasons(
-    notebook: Path, settings: Settings, variables: Mapping[str, Any]
+    notebook: Path,
+    settings: Settings,
+    variables: Mapping[str, Any],
+    *,
+    include_inputs: bool = True,
 ) -> list[str]:
     """Why a notebook's outputs are outdated; an empty list means up to date."""
     group = variables.get(notebook_name(notebook))
@@ -134,11 +178,20 @@ def stale_reasons(
     if not isinstance(recorded, Mapping):
         return ["missing"]
     current = provenance(notebook, settings)
-    return [
+    reasons = [
         part
         for part in ("notebook", "code", "dependencies")
         if recorded.get(f"{part}_sha256") != current[f"{part}_sha256"]
     ]
+    if include_inputs:
+        recorded_inputs = recorded.get("inputs", {})
+        if isinstance(recorded_inputs, Mapping) and any(
+            (settings.root / rel).is_file()
+            and file_hash(settings.root / rel) != recorded_hash
+            for rel, recorded_hash in recorded_inputs.items()
+        ):
+            reasons.append("inputs")
+    return reasons
 
 
 # --- Numbers, tables and figures -------------------------------------------
@@ -161,6 +214,10 @@ def configure_matplotlib() -> None:
 
 def fmt(value: int | float, decimals: int = 0, thousands: bool = True) -> str:
     """Format a number as it should appear in print: fmt(8504) -> '8,504'."""
+    if isinstance(value, bool):
+        raise TypeError("fmt() expects a number, not a bool.")
+    if not math.isfinite(value):
+        raise ValueError(f"fmt() cannot format non-finite number {value!r}.")
     text = f"{value:,.{decimals}f}" if thousands else f"{value:.{decimals}f}"
     if text.startswith("-") and float(text.replace(",", "")) == 0:
         text = text[1:]
@@ -169,21 +226,35 @@ def fmt(value: int | float, decimals: int = 0, thousands: bool = True) -> str:
 
 @dataclass(frozen=True)
 class Table:
-    """A table to publish: the data, its caption, and decimals for numbers.
+    """A table to publish: the data, its caption, and formatting for numbers.
 
     `decimals` is one number for all float columns, or a dict per column.
     Integer columns get no decimals unless the dict says otherwise.
+    `thousands` controls comma grouping for numeric columns (bool or per-column dict).
     """
 
     data: Any
     caption: str
     decimals: int | Mapping[str, int] = 1
+    thousands: bool | Mapping[str, bool] = True
+
+
+def _clean_pipe_cell(text: str) -> str:
+    return _NEWLINE_RE.sub(" ", text).replace("|", "\\|")
 
 
 def table_markdown(table: Table, label: str) -> str:
     """The table as a Quarto pipe table with its caption and label."""
+    import pandas as pd
+    from pandas.api.types import (
+        is_bool_dtype,
+        is_integer_dtype,
+        is_numeric_dtype,
+        is_scalar,
+    )
+
     df = table.data
-    columns = [str(c) for c in df.columns]
+    columns = [_clean_pipe_cell(str(c)) for c in df.columns]
     formats = {}
     for col in df.columns:
         series = df[col]
@@ -193,14 +264,18 @@ def table_markdown(table: Table, label: str) -> str:
             decimals = table.decimals.get(str(col), default)
         else:
             decimals = default if is_integer_dtype(series) else table.decimals
-        formats[col] = (numeric, decimals)
+        if isinstance(table.thousands, Mapping):
+            thousands = table.thousands.get(str(col), True)
+        else:
+            thousands = table.thousands
+        formats[col] = (numeric, decimals, thousands)
 
     def cell(value: Any, col: Any) -> str:
-        numeric, decimals = formats[col]
-        if value is None or (numeric and value != value):  # missing value
+        numeric, decimals, thousands = formats[col]
+        if value is None or (is_scalar(value) and bool(pd.isna(value))):
             return ""
-        text = fmt(value, decimals) if numeric else str(value)
-        return text.replace("|", "\\|")
+        text = fmt(value, decimals, thousands=thousands) if numeric else str(value)
+        return _clean_pipe_cell(text)
 
     lines = [
         "| " + " | ".join(columns) + " |",
@@ -209,7 +284,8 @@ def table_markdown(table: Table, label: str) -> str:
     for row in df.itertuples(index=False):
         cells = [cell(v, c) for v, c in zip(row, df.columns, strict=True)]
         lines.append("| " + " | ".join(cells) + " |")
-    lines += ["", f": {table.caption} {{#{label}}}"]
+    caption = _NEWLINE_RE.sub(" ", table.caption)
+    lines += ["", f": {caption} {{#{label}}}"]
     return "\n".join(lines)
 
 
@@ -243,11 +319,15 @@ def _reset_layout(fig: Any) -> None:
     if fig.get_layout_engine() is None:
         return
     for ax in fig.axes:
-        spec = ax.get_subplotspec()
-        if spec is None or not ax.get_in_layout():
+        if not ax.get_in_layout():
             continue
-        ax.set_position(spec.get_position(fig))
-        ax.set_in_layout(True)  # set_position takes the axes out of the layout
+        spec = ax.get_subplotspec()
+        if spec is not None:
+            ax.set_position(spec.get_position(fig))
+            ax.set_in_layout(True)  # set_position takes the axes out of the layout
+        elif getattr(ax, "_colorbar", None) is not None:
+            ax.set_position((0.0, 0.0, 1.0, 1.0))
+            ax.set_in_layout(True)
 
 
 # --- Publishing ------------------------------------------------------------
@@ -267,17 +347,18 @@ def read_variables(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
     except yaml.YAMLError:
         data = False
     if data is None:
         return {}
     # Every group (one per notebook) and its provenance must be mappings.
     valid = isinstance(data, dict) and all(
-        isinstance(group, dict)
+        isinstance(key, str)
+        and isinstance(group, dict)
         and isinstance(group.get("provenance", {}), dict)
         and isinstance(group.get("provenance", {}).get("inputs", {}), dict)
-        for group in data.values()
+        for key, group in data.items()
     )
     if not valid:
         raise ValueError(
@@ -312,6 +393,38 @@ def _plain(values: Mapping[str, Any], where: str = "") -> dict[str, Any]:
     return result
 
 
+def _replace_dir(staged: Path | None, target: Path) -> None:
+    """Replace `target` with `staged` (or remove `target` if `staged` is None)."""
+    backup: Path | None = None
+    if target.exists():
+        backup = (
+            target.parent / f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.bak"
+        )
+        target.rename(backup)
+    try:
+        if staged is not None:
+            staged.rename(target)
+    except Exception:
+        if backup is not None and backup.exists() and not target.exists():
+            backup.rename(target)
+        raise
+    else:
+        if backup is not None and backup.exists():
+            shutil.rmtree(backup)
+
+
+def _write_text_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        tmp.write_text(text, encoding="utf-8", newline="\n")
+        os.replace(tmp, path)
+    except Exception:
+        if tmp.exists():
+            tmp.unlink()
+        raise
+
+
 def export(
     notebook_file: str | Path,
     variables: Mapping[str, Any],
@@ -338,27 +451,39 @@ def export(
     for key in [*(tables or {}), *(figures or {})]:
         _check_name(key, "Table or figure name")
     path = variables_path(settings)
-    groups = read_variables(path)  # fails before any file is touched
+    read_variables(path)  # fail early before writing any files
     root = settings.root
     record = provenance(
         notebook, settings, [p if Path(p).is_absolute() else root / p for p in inputs]
     )
 
     out = settings.document_dir / "generated" / name
-    if out.exists():
-        shutil.rmtree(out)
-    header = (
-        f"AUTO-GENERATED by {record['notebook']}. "
-        f"Do not edit by hand; rerun: uv run doc-compute {name}"
-    )
-    for key, table in (tables or {}).items():
-        write_table(table, out / "tables" / f"tbl_{key}.qmd", f"tbl-{key}", header)
-    for key, fig in (figures or {}).items():
-        write_figure(fig, out / "figures" / f"fig_{key}")
+    staged: Path | None = None
+    if tables or figures:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        staged = out.parent / f".{name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+        staged.mkdir()
+        header = (
+            f"AUTO-GENERATED by {record['notebook']}. "
+            f"Do not edit by hand; rerun: uv run doc-compute {name}"
+        )
+        try:
+            for key, table in (tables or {}).items():
+                write_table(
+                    table, staged / "tables" / f"tbl_{key}.qmd", f"tbl-{key}", header
+                )
+            for key, fig in (figures or {}).items():
+                write_figure(fig, staged / "figures" / f"fig_{key}")
+        except Exception:
+            shutil.rmtree(staged, ignore_errors=True)
+            raise
 
+    _replace_dir(staged, out)
+
+    # Re-read right before writing to avoid clobbering concurrent notebook exports.
+    groups = read_variables(path)
     groups[name] = {**values, "provenance": record}
     ordered = {key: groups[key] for key in sorted(groups)}
-    path.parent.mkdir(parents=True, exist_ok=True)
     text = yaml.safe_dump(ordered, sort_keys=False, allow_unicode=True)
-    path.write_text(VARIABLES_HEADER + text, encoding="utf-8", newline="\n")
+    _write_text_atomic(path, VARIABLES_HEADER + text)
     return out

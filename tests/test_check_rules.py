@@ -3,11 +3,21 @@ import dataclasses
 import pandas as pd
 import pytest
 import yaml
-from conftest import write
+from conftest import LOCK_TEXT, write
 from matplotlib.figure import Figure
 
-from my_project.check import check_project, count_words, main, pre_render
-from my_project.literate import Table, export, read_variables, variables_path
+from my_project.check import (
+    check_project,
+    count_words,
+    main,
+    pre_render,
+)
+from my_project.literate import (
+    Table,
+    export,
+    read_variables,
+    variables_path,
+)
 from my_project.settings import load_settings
 
 INDEX = """\
@@ -221,3 +231,116 @@ def test_malformed_groups_are_a_finding(ok_project, corrupt):
     corrupt(v)
     path.write_text(yaml.safe_dump(v))
     assert any("_variables.yml" in m for m in errors(check_project(ok_project)))
+
+
+def test_broken_crossref_reported(ok_project):
+    append(ok_project, "document/index.qmd", "See @tbl-typo and @fig-gone.")
+    msgs = errors(check_project(ok_project))
+    assert any("tbl-typo" in m for m in msgs)
+    assert any("fig-gone" in m for m in msgs)
+
+
+def test_circular_include_reported_clearly(ok_project):
+    write(ok_project.root, "document/a.qmd", "{{< include b.qmd >}}")
+    write(ok_project.root, "document/b.qmd", "{{< include a.qmd >}}")
+    append(ok_project, "document/index.qmd", "{{< include a.qmd >}}")
+    msgs = errors(check_project(ok_project))
+    assert any("circular include" in m for m in msgs)
+    assert not any("not found" in m for m in msgs)
+
+
+def test_front_matter_validation_and_non_prose_fields(ok_project):
+    write(
+        ok_project.root,
+        "document/index.qmd",
+        '---\ntitle: Demo\ntwitter: "@myhandle"\nabstract: See [@knuth1984].\n---\n'
+        "Body text.\n",
+    )
+    assert errors(check_project(ok_project)) == []
+
+    write(ok_project.root, "document/index.qmd", "---\ntitle: [unclosed\n---\nBody.\n")
+    assert any("YAML front matter" in m for m in errors(check_project(ok_project)))
+
+
+def test_missing_configured_figure_format_reported(ok_project):
+    write(
+        ok_project.root,
+        "document/_quarto.yml",
+        "project:\n  type: default\n  render: [index.qmd]\n"
+        "bibliography: references.bib\n"
+        "format:\n  typst:\n    default-image-extension: svg\n"
+        "  docx:\n    default-image-extension: png\n",
+    )
+    (ok_project.document_dir / "generated/one/figures/fig_plot.png").unlink()
+    msgs = errors(check_project(ok_project))
+    assert any(".png" in m and "fig_plot" in m for m in msgs)
+
+
+def test_book_checks_labels_crossrefs_and_limits_across_chapters(project):
+    s = build(project)
+    write(
+        project,
+        "document/_quarto.yml",
+        "project:\n  type: book\nbook:\n  chapters: [index.qmd, chapters/ch1.qmd]\n"
+        "bibliography: references.bib\n",
+    )
+    write(
+        project,
+        "document/index.qmd",
+        "---\ntitle: Preface\n---\n\nSee @sfig-map.\n",
+    )
+    write(
+        project,
+        "document/chapters/ch1.qmd",
+        "---\ntitle: Chapter 1\n---\n\n"
+        "One two three four.\n\n"
+        "::: {#sfig-map}\nMap.\n:::\n\n"
+        "{{< include ../generated/one/tables/tbl_summary.qmd >}}\n\n"
+        "![Plot](/generated/one/figures/fig_plot){#fig-plot}\n",
+    )
+    assert errors(check_project(s)) == []
+
+    # Book-wide limits aggregate across chapters while excluding ../generated tables.
+    limited = dataclasses.replace(s, max_words=5, max_display_items=1)
+    warnings = [f.message for f in check_project(limited) if f.level == "warning"]
+    assert any("across the book" in m and "words" in m for m in warnings)
+    assert any("display items" in m and "across the book" in m for m in warnings)
+
+    # Duplicate label across chapters is an error.
+    append(
+        s, "document/index.qmd", "![Again](generated/one/figures/fig_plot){#fig-plot}"
+    )
+    assert any(
+        "fig-plot" in m and "across the book" in m for m in errors(check_project(s))
+    )
+
+
+def test_pre_render_warns_on_changed_input_and_survives_missing_nb(
+    ok_project_with_input, capsys
+):
+    s = ok_project_with_input
+    (s.root / "data/raw/x.csv").write_text("changed\n")
+    assert pre_render(s.root) == 0
+    out = capsys.readouterr().out
+    assert "one" in out and "doc-compute --outdated" in out
+
+    s.notebooks[0].unlink()
+    assert pre_render(s.root) == 0
+    out = capsys.readouterr().out
+    assert "one" in out and "do not exist" in out
+
+
+def test_custom_document_and_package_paths_in_messages(tmp_path):
+    write(
+        tmp_path,
+        "pyproject.toml",
+        '[project]\nname = "demo"\n[tool.doc-check]\n'
+        'document = "paper"\nnotebooks = ["notebooks/one.py"]\npackage = "lib/demo"\n',
+    )
+    write(tmp_path, "uv.lock", LOCK_TEXT)
+    write(tmp_path, "lib/demo/__init__.py", "")
+    write(tmp_path, "notebooks/one.py", "x = 1\n")
+    write(tmp_path, "paper/_variables.yml", "- corrupt\n")
+    write(tmp_path, "paper/index.qmd", "Hello.\n")
+    msgs = errors(check_project(load_settings(tmp_path)))
+    assert any("paper/_variables.yml" in m for m in msgs)

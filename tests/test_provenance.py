@@ -1,3 +1,4 @@
+import pytest
 from conftest import LOCK_TEXT
 
 from my_project.literate import (
@@ -87,3 +88,42 @@ def test_code_hash_orders_files_by_posix_path_case_sensitively(tmp_path):
             name.encode() + b"\0" + file_hash(tmp_path / name).encode() + b"\0"
         )
     assert code_hash(tmp_path) == digest.hexdigest()[:16]
+
+
+def test_file_hash_streams_crlf_across_chunk_boundary(tmp_path):
+    data = b"x" * 65535 + b"\r\ny\r\r\nz\r"
+    p = tmp_path / "big.txt"
+    p.write_bytes(data)
+    assert file_hash(p) == content_hash(data)
+
+
+def test_code_hash_keeps_nested_compute_and_rejects_missing_dir(project):
+    pkg = project / "src" / "demo"
+    sub = pkg / "models"
+    sub.mkdir()
+    nested = sub / "compute.py"
+    nested.write_text("x = 1\n")
+    before = code_hash(pkg)
+    nested.write_text("x = 2\n")
+    assert code_hash(pkg) != before
+    with pytest.raises(FileNotFoundError):
+        code_hash(project / "src" / "missing")
+
+
+def test_dependencies_hash_normalizes_project_name(project):
+    lock = project / "uv.lock"
+    lock.write_text(LOCK_TEXT.replace('name = "demo"', 'name = "demo-app"'))
+    assert dependencies_hash(lock, "Demo_App") == dependencies_hash(lock, "demo-app")
+
+
+def test_stale_reasons_detects_changed_local_input_only(project):
+    s = load_settings(project)
+    nb = s.notebooks[0]
+    data = project / "data/raw/x.csv"
+    variables = {"one": {"provenance": provenance(nb, s, inputs=[data])}}
+    assert stale_reasons(nb, s, variables) == []
+    data.write_text("changed\n")
+    assert stale_reasons(nb, s, variables) == ["inputs"]
+    assert stale_reasons(nb, s, variables, include_inputs=False) == []
+    data.unlink()
+    assert stale_reasons(nb, s, variables) == []

@@ -9,6 +9,7 @@ Quarto runs the --pre-render form before every render (see _quarto.yml).
 """
 
 import argparse
+import json
 import re
 import sys
 import tomllib
@@ -25,12 +26,19 @@ from my_project.literate import (
     stale_reasons,
     variables_path,
 )
-from my_project.settings import Settings, find_root, load_settings, notebook_name
+from my_project.settings import (
+    Settings,
+    find_root,
+    load_settings,
+    notebook_name,
+)
 
 # --- Reading documents -----------------------------------------------------
 
 COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
-FRONT_MATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
+FRONT_MATTER_RE = re.compile(
+    r"\A\ufeff?---[ \t]*\r?\n(.*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|\Z)", re.S
+)
 # Shortcode arguments may be quoted; {{{< ... >}}} is an escaped shortcode,
 # printed as text, so it is skipped.
 _ARG = r"""(?:"([^"]+)"|'([^']+)'|([^\s>"']+))"""
@@ -38,9 +46,12 @@ INCLUDE_RE = re.compile(r"(?<!\{)\{\{<\s*include\s+" + _ARG + r"\s*>\}\}(?!\})")
 VAR_RE = re.compile(r"(?<!\{)\{\{<\s*var\s+" + _ARG + r"\s*>\}\}(?!\})")
 # Fenced code, also indented (inside a list item).
 FENCED_CODE_RE = re.compile(
-    r"^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*$", re.M | re.S
+    r"^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*\r?$", re.M | re.S
 )
 INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+MATH_RE = re.compile(r"\$\$.*?\$\$|\$[^$\n]+\$", re.S)
+STYLE_BLOCK_RE = re.compile(r"<style\b[^>]*>.*?</style>", re.I | re.S)
+EXAMPLE_LABEL_RE = re.compile(r"^[ \t]*\(@([A-Za-z0-9_-]+)\)", re.M)
 # Pandoc citation keys: start with a letter, digit or _, may contain inner
 # punctuation, never end with it. Not preceded by a word character, so e-mail
 # addresses don't count, nor by a backslash (\@ is an escaped @).
@@ -55,6 +66,7 @@ CROSSREF_PREFIXES = tuple(
     for kind in "fig tbl eq sec lst thm lem cor prp cnj def exm exr sol rem "
     "nte tip wrn imp cau".split()
 )
+CHECKED_CROSSREF_PREFIXES = ("fig-", "tbl-", "eq-")
 ATTRIBUTE_BLOCK_RE = re.compile(r"\{([^{}\n]*)\}")
 QUOTED_RE = re.compile(r""""[^"]*"|'[^']*'""")
 ID_RE = re.compile(r"(?:^|\s)#([A-Za-z][\w:.-]*)")
@@ -69,12 +81,20 @@ class Finding:
     message: str
 
 
+def _read_text(path: Path) -> str:
+    return Path(path).read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+
+
 def strip_comments(text: str) -> str:
     return COMMENT_RE.sub("", text)
 
 
 def strip_code(text: str) -> str:
     return INLINE_CODE_RE.sub("", FENCED_CODE_RE.sub("", text))
+
+
+def _strip_non_prose(text: str) -> str:
+    return STYLE_BLOCK_RE.sub(" ", MATH_RE.sub(" ", strip_code(text)))
 
 
 def split_front_matter(text: str) -> tuple[dict[str, Any], str]:
@@ -89,28 +109,77 @@ def split_front_matter(text: str) -> tuple[dict[str, Any], str]:
     return (meta if isinstance(meta, dict) else {}), text[match.end() :]
 
 
+def _front_matter_error(text: str) -> str | None:
+    match = FRONT_MATTER_RE.match(text)
+    if not match:
+        return None
+    try:
+        meta = yaml.safe_load(match.group(1))
+    except yaml.YAMLError as error:
+        return str(error)
+    if meta is not None and not isinstance(meta, dict):
+        return "front matter must be a YAML mapping"
+    return None
+
+
 def _argument(match: re.Match[str]) -> str:
     return next(group for group in match.groups() if group)
+
+
+def _resolve_doc_path(target: str, base_dir: Path, doc_dir: Path | None = None) -> Path:
+    if target.startswith("/") and doc_dir is not None:
+        return doc_dir / target.lstrip("/")
+    return base_dir / target
 
 
 def find_includes(text: str) -> list[str]:
     return [_argument(m) for m in INCLUDE_RE.finditer(text)]
 
 
-def expand_includes(text: str, base_dir: Path, _depth: int = 0) -> str:
+def expand_includes(
+    text: str,
+    base_dir: Path,
+    _depth: int = 0,
+    *,
+    doc_dir: Path | None = None,
+    _stack: frozenset[Path] = frozenset(),
+    cycles: list[str] | None = None,
+    strip_html_comments: bool = False,
+    exclude_dir: Path | None = None,
+) -> str:
     """Replace each include shortcode by the file's text, recursively.
 
-    Paths are relative to the including file; missing files stay as they are.
+    Paths are relative to the including file (or `doc_dir` when starting
+    with `/`); missing files stay as they are.
     """
     if _depth >= MAX_INCLUDE_DEPTH:
         return text
 
     def replace(match: re.Match[str]) -> str:
-        path = base_dir / _argument(match)
+        target = _argument(match)
+        path = _resolve_doc_path(target, base_dir, doc_dir)
+        resolved = path.resolve()
+        if exclude_dir is not None and resolved.is_relative_to(exclude_dir):
+            return ""
+        if resolved in _stack:
+            if cycles is not None:
+                cycles.append(target)
+            return ""
         if not path.is_file():
             return match.group(0)
-        included = path.read_text(encoding="utf-8")
-        return expand_includes(included, path.parent, _depth + 1)
+        included = _read_text(path)
+        if strip_html_comments:
+            included = strip_comments(included)
+        return expand_includes(
+            included,
+            path.parent,
+            _depth + 1,
+            doc_dir=doc_dir,
+            _stack=_stack | {resolved},
+            cycles=cycles,
+            strip_html_comments=strip_html_comments,
+            exclude_dir=exclude_dir,
+        )
 
     return INCLUDE_RE.sub(replace, text)
 
@@ -119,14 +188,25 @@ def find_var_keys(text: str) -> set[str]:
     return {_argument(m) for m in VAR_RE.finditer(text)}
 
 
-def find_citation_keys(text: str) -> set[str]:
-    """Citation keys (@key, [@key; @other]), without cross-references."""
+def _all_at_keys(text: str) -> set[str]:
+    stripped = _strip_non_prose(text)
+    examples = set(EXAMPLE_LABEL_RE.findall(stripped))
     keys = set()
-    for braced, plain in CITATION_RE.findall(strip_code(text)):
+    for braced, plain in CITATION_RE.findall(stripped):
         key = braced or plain
-        if not key.startswith(CROSSREF_PREFIXES):
+        if key not in examples:
             keys.add(key)
     return keys
+
+
+def find_citation_keys(text: str) -> set[str]:
+    """Citation keys (@key, [@key; @other]), without cross-references."""
+    return {k for k in _all_at_keys(text) if not k.startswith(CROSSREF_PREFIXES)}
+
+
+def find_crossref_keys(text: str) -> set[str]:
+    """Figure, table and equation cross-references (@fig-*, @tbl-*, @eq-*)."""
+    return {k for k in _all_at_keys(text) if k.startswith(CHECKED_CROSSREF_PREFIXES)}
 
 
 def find_labels(text: str) -> list[str]:
@@ -136,7 +216,7 @@ def find_labels(text: str) -> list[str]:
     such as {style="color: #c0392b"}.
     """
     labels = []
-    for block in ATTRIBUTE_BLOCK_RE.findall(strip_code(text)):
+    for block in ATTRIBUTE_BLOCK_RE.findall(_strip_non_prose(text)):
         labels += ID_RE.findall(QUOTED_RE.sub(" ", block))
     return labels
 
@@ -159,13 +239,31 @@ def flatten_keys(variables: Mapping[str, Any], prefix: str = "") -> set[str]:
     return keys
 
 
+def _csl_ids(data: Any) -> set[str]:
+    items = data.get("references", []) if isinstance(data, Mapping) else data
+    if not isinstance(items, list):
+        return set()
+    return {
+        str(entry["id"])
+        for entry in items
+        if isinstance(entry, Mapping) and "id" in entry
+    }
+
+
 def bibliography_keys(paths: Iterable[Path]) -> set[str]:
     keys = set()
     for path in paths:
-        text = Path(path).read_text(encoding="utf-8")
-        for kind, key in BIB_ENTRY_RE.findall(text):
-            if kind.lower() not in {"comment", "string", "preamble"}:
-                keys.add(key)
+        path = Path(path)
+        text = _read_text(path)
+        suffix = path.suffix.lower()
+        if suffix == ".json":
+            keys |= _csl_ids(json.loads(text))
+        elif suffix in {".yml", ".yaml"}:
+            keys |= _csl_ids(yaml.safe_load(text))
+        else:
+            for kind, key in BIB_ENTRY_RE.findall(text):
+                if kind.lower() not in {"comment", "string", "preamble"}:
+                    keys.add(key)
     return keys
 
 
@@ -173,7 +271,7 @@ def quarto_config(settings: Settings) -> dict[str, Any]:
     path = settings.document_dir / "_quarto.yml"
     if not path.is_file():
         return {}
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = yaml.safe_load(_read_text(path))
     return data if isinstance(data, dict) else {}
 
 
@@ -187,8 +285,30 @@ def _book_files(items: Iterable[Any]) -> list[str]:
             part = item.get("part")
             if isinstance(part, str) and part.endswith((".qmd", ".md")):
                 files.append(part)
-            files += _book_files(item.get("chapters", []))
+            files += _book_files(item.get("chapters") or [])
     return files
+
+
+def _default_documents(doc: Path) -> list[Path]:
+    return sorted(
+        p
+        for p in doc.rglob("*.qmd")
+        if not any(
+            part.startswith(("_", ".")) or part == "generated"
+            for part in p.relative_to(doc).parts
+        )
+    )
+
+
+def _listed_documents(config: Mapping[str, Any]) -> list[Any] | None:
+    project = config.get("project") or {}
+    book = config.get("book") or {}
+    listed = project.get("render") if isinstance(project, dict) else None
+    if not listed and isinstance(book, dict):
+        listed = _book_files(
+            [*(book.get("chapters") or []), *(book.get("appendices") or [])]
+        )
+    return listed if listed else None
 
 
 def documents(settings: Settings) -> list[Path]:
@@ -203,41 +323,42 @@ def documents(settings: Settings) -> list[Path]:
         config = quarto_config(settings)
     except yaml.YAMLError:
         config = {}
-    project = config.get("project") or {}
-    book = config.get("book") or {}
-    listed = project.get("render") if isinstance(project, dict) else None
-    if not listed and isinstance(book, dict):
-        listed = _book_files([*book.get("chapters", []), *book.get("appendices", [])])
+    listed = _listed_documents(config)
     if listed:
-        found: list[Path] = []
-        for item in listed:
-            item = str(item)
+        items = [str(item) for item in listed]
+        found: list[Path] = (
+            _default_documents(doc)
+            if all(item.startswith("!") for item in items)
+            else []
+        )
+        for item in items:
             if item.startswith("!"):
-                excluded = set(doc.glob(item[1:]))
-                found = [p for p in found if p not in excluded]
+                pattern = item[1:]
+                matches = set(doc.glob(pattern))
+                excluded_dirs = {p for p in matches if p.is_dir()}
+                if pattern.endswith("/") and (doc / pattern).is_dir():
+                    excluded_dirs.add(doc / pattern)
+                found = [
+                    p
+                    for p in found
+                    if p not in matches
+                    and not any(p.is_relative_to(d) for d in excluded_dirs)
+                ]
             elif any(ch in item for ch in "*?["):
                 found += sorted(p for p in doc.glob(item) if p not in found)
             elif (doc / item) not in found:
                 found.append(doc / item)
         return [p for p in found if p.suffix in {".qmd", ".md"}]
-    return sorted(
-        p
-        for p in doc.rglob("*.qmd")
-        if not any(
-            part.startswith(("_", ".")) or part == "generated"
-            for part in p.relative_to(doc).parts
-        )
-    )
+    return _default_documents(doc)
 
 
 # --- Rules -----------------------------------------------------------------
 
 SHORTCODE_RE = re.compile(r"\{\{<.*?>\}\}", re.S)
-REFS_DIV_RE = re.compile(r"^:::+\s*\{#refs[^}]*\}.*?^:::+[ \t]*$", re.M | re.S)
+REFS_DIV_RE = re.compile(r"^:::+\s*\{#refs[^}]*\}.*?^:::+[ \t]*\r?$", re.M | re.S)
 IMAGE_FULL_RE = re.compile(r"!\[(?:[^\[\]]|\[[^\]]*\])*\]\([^)]*\)(?:\{[^}]*\})?")
 LINK_TARGET_RE = re.compile(r"\]\([^)]*\)")
 ATTRIBUTES_RE = re.compile(r"\{[^{}\n]*\}")
-MATH_RE = re.compile(r"\$\$.*?\$\$|\$[^$\n]+\$", re.S)
 DIV_FENCE_RE = re.compile(r"^:::.*$", re.M)
 WORD_RE = re.compile(r"[^\W_]+(?:['’.,-][^\W_]+)*")
 
@@ -270,7 +391,7 @@ def _substitute_vars(text: str, variables: Mapping[str, Any]) -> str:
             if not isinstance(node, Mapping) or part not in node:
                 return match.group(0)
             node = node[part]
-        return str(node)
+        return match.group(0) if isinstance(node, Mapping) else str(node)
 
     return VAR_RE.sub(value, text)
 
@@ -281,6 +402,21 @@ def _bibliographies(entry: Any, base_dir: Path) -> list[Path]:
     if isinstance(entry, list):
         return [base_dir / str(item) for item in entry]
     return []
+
+
+def _required_image_extensions(config: Mapping[str, Any]) -> tuple[str, ...]:
+    formats = config.get("format")
+    if not isinstance(formats, Mapping):
+        return ()
+    exts: list[str] = []
+    for fmt_cfg in formats.values():
+        if isinstance(fmt_cfg, Mapping):
+            ext = fmt_cfg.get("default-image-extension")
+            if isinstance(ext, str):
+                clean = ext.lstrip(".")
+                if clean and clean not in exts:
+                    exts.append(clean)
+    return tuple(exts)
 
 
 def _rel(path: Path, settings: Settings) -> str:
@@ -295,6 +431,8 @@ def _check_freshness(
 ) -> list[Finding]:
     findings = []
     names = {}
+    pkg_rel = _rel(settings.package_dir, settings)
+    vars_rel = _rel(variables_path(settings), settings)
     for notebook in settings.notebooks:
         name = notebook_name(notebook)
         names[name] = notebook
@@ -302,7 +440,7 @@ def _check_freshness(
         if not notebook.is_file():
             findings.append(Finding("error", f"{rel} is listed but does not exist."))
             continue
-        reasons = stale_reasons(notebook, settings, variables)
+        reasons = stale_reasons(notebook, settings, variables, include_inputs=False)
         if reasons == ["missing"]:
             findings.append(
                 Finding(
@@ -312,7 +450,9 @@ def _check_freshness(
             )
         elif reasons:
             changed = ", ".join(
-                {"notebook": "the notebook", "code": "the code in src/"}.get(r, r)
+                {"notebook": "the notebook", "code": f"the code in {pkg_rel}/"}.get(
+                    r, r
+                )
                 for r in reasons
             )
             findings.append(
@@ -324,13 +464,13 @@ def _check_freshness(
             )
     for group in variables:
         if group not in names:
+            gen_rel = _rel(settings.document_dir / "generated" / group, settings)
             findings.append(
                 Finding(
                     "error",
-                    f"_variables.yml has a group '{group}' that no notebook in "
+                    f"{vars_rel} has a group '{group}' that no notebook in "
                     "[tool.doc-check] produces (removed or renamed?); delete "
-                    f"document/_variables.yml and document/generated/{group}, "
-                    "then run: uv run doc-compute",
+                    f"{vars_rel} and {gen_rel}, then run: uv run doc-compute",
                 )
             )
     for name, group in variables.items():
@@ -357,12 +497,42 @@ def _check_freshness(
     return findings
 
 
+@dataclass(frozen=True)
+class _ParsedDoc:
+    path: Path
+    rel: str
+    raw: str
+    text: str
+    meta: dict[str, Any]
+    body: str
+    labels: list[str]
+    cycles: list[str]
+
+
+def _prose_for_citations(meta: Mapping[str, Any], body: str) -> str:
+    extra = [
+        meta[key]
+        for key in ("title", "subtitle", "abstract")
+        if isinstance(meta.get(key), str)
+    ]
+    return "\n\n".join([*extra, body])
+
+
+def _main_doc_index(docs: list[_ParsedDoc], explicit_order: bool) -> int:
+    if not explicit_order:
+        for idx, parsed in enumerate(docs):
+            if parsed.path.name == "index.qmd":
+                return idx
+    return 0
+
+
 def check_project(
     settings: Settings, allow_stale: bool = False, strict: bool = False
 ) -> list[Finding]:
     """Every problem found, errors and warnings, in a stable order."""
     findings: list[Finding] = []
     doc_dir = settings.document_dir
+    vars_rel = _rel(variables_path(settings), settings)
     try:
         variables = read_variables(variables_path(settings))
         variables_ok = True
@@ -371,8 +541,7 @@ def check_project(
         findings.append(
             Finding(
                 "error",
-                "document/_variables.yml is not valid; delete it and run: "
-                "uv run doc-compute",
+                f"{vars_rel} is not valid; delete it and run: uv run doc-compute",
             )
         )
     if variables_ok:
@@ -384,31 +553,108 @@ def check_project(
         if notebook_name(nb) not in variables
     }
 
+    quarto_rel = _rel(doc_dir / "_quarto.yml", settings)
     try:
         config = quarto_config(settings)
     except yaml.YAMLError as error:
         config = {}
-        findings.append(Finding("error", f"document/_quarto.yml is not valid: {error}"))
+        findings.append(Finding("error", f"{quarto_rel} is not valid: {error}"))
     shared_bibs = _bibliographies(config.get("bibliography"), doc_dir)
+    required_exts = _required_image_extensions(config)
+    project_cfg = config.get("project")
+    is_book = isinstance(project_cfg, Mapping) and project_cfg.get("type") == "book"
+    explicit_order = _listed_documents(config) is not None
 
     docs = documents(settings)
-    for index, path in enumerate(docs):
+    if not docs:
+        findings.append(
+            Finding("warning", f"no documents found in {_rel(doc_dir, settings)}.")
+        )
+        return findings
+
+    parsed_docs: list[_ParsedDoc] = []
+    for path in docs:
         rel = _rel(path, settings)
         if not path.is_file():
             findings.append(Finding("error", f"{rel} is listed but does not exist."))
             continue
-        raw = strip_comments(path.read_text(encoding="utf-8"))
-        text = strip_comments(expand_includes(raw, path.parent))
-        meta, _ = split_front_matter(text)
+        source = _read_text(path)
+        fm_error = _front_matter_error(source)
+        if fm_error is not None:
+            findings.append(
+                Finding("error", f"{rel}: YAML front matter is not valid: {fm_error}")
+            )
+        raw = strip_comments(source)
+        cycles: list[str] = []
+        text = strip_comments(
+            expand_includes(
+                raw,
+                path.parent,
+                doc_dir=doc_dir,
+                _stack=frozenset({path.resolve()}),
+                cycles=cycles,
+                strip_html_comments=True,
+            )
+        )
+        meta, body = split_front_matter(text)
+        labels = find_labels(body)
+        parsed_docs.append(_ParsedDoc(path, rel, raw, text, meta, body, labels, cycles))
 
+    book_labels = [label for d in parsed_docs for label in d.labels] if is_book else []
+    book_label_set = set(book_labels)
+
+    for parsed in parsed_docs:
+        path, rel, text, meta, body, labels = (
+            parsed.path,
+            parsed.rel,
+            parsed.text,
+            parsed.meta,
+            parsed.body,
+            parsed.labels,
+        )
+        for cycle in parsed.cycles:
+            findings.append(
+                Finding("error", f"{rel}: circular include involving {cycle}.")
+            )
         for target in find_includes(text):
             findings.append(
                 Finding("error", f"{rel}: included file {target} not found.")
             )
         for figure in find_figure_paths(text):
-            candidates = [figure] + [f"{figure}.{e}" for e in ("svg", "png", "pdf")]
-            if not any((path.parent / c).is_file() for c in candidates):
+            resolved = _resolve_doc_path(figure, path.parent, doc_dir)
+            if resolved.is_file():
+                continue
+            if Path(figure).suffix:
                 findings.append(Finding("error", f"{rel}: figure {figure} not found."))
+                continue
+            if required_exts:
+                missing_exts = [
+                    ext
+                    for ext in required_exts
+                    if not (resolved.parent / f"{resolved.name}.{ext}").is_file()
+                ]
+                if len(missing_exts) == len(required_exts):
+                    findings.append(
+                        Finding("error", f"{rel}: figure {figure} not found.")
+                    )
+                elif missing_exts:
+                    missing_str = ", ".join(f".{ext}" for ext in missing_exts)
+                    findings.append(
+                        Finding(
+                            "error",
+                            f"{rel}: figure {figure} is missing format(s) "
+                            f"{missing_str}.",
+                        )
+                    )
+            else:
+                candidates = [
+                    resolved.parent / f"{resolved.name}.{ext}"
+                    for ext in ("svg", "png", "pdf")
+                ]
+                if not any(c.is_file() for c in candidates):
+                    findings.append(
+                        Finding("error", f"{rel}: figure {figure} not found.")
+                    )
         if variables_ok:
             for key in sorted(find_var_keys(text) - known_vars):
                 if key.split(".")[0] in without_outputs:
@@ -420,25 +666,130 @@ def check_project(
                         "(typo, or a notebook that has not exported it yet).",
                     )
                 )
-        bibs = shared_bibs + _bibliographies(meta.get("bibliography"), path.parent)
+        bibs = list(
+            dict.fromkeys(
+                shared_bibs + _bibliographies(meta.get("bibliography"), path.parent)
+            )
+        )
+        valid_bibs: list[Path] = []
         for bib in bibs:
             if not bib.is_file():
                 findings.append(
                     Finding("error", f"bibliography {_rel(bib, settings)} not found.")
                 )
-        known_refs = bibliography_keys(b for b in bibs if b.is_file())
-        labels = find_labels(text)
-        cited = find_citation_keys(text) - known_refs - set(labels)
+            else:
+                valid_bibs.append(bib)
+        known_refs: set[str] = set()
+        for bib in valid_bibs:
+            try:
+                known_refs |= bibliography_keys([bib])
+            except (json.JSONDecodeError, yaml.YAMLError) as error:
+                findings.append(
+                    Finding(
+                        "error",
+                        f"bibliography {_rel(bib, settings)} is not valid: {error}",
+                    )
+                )
+        prose = _prose_for_citations(meta, body)
+        label_scope = book_label_set if is_book else set(labels)
+        cited = find_citation_keys(prose) - known_refs - label_scope
         for key in sorted(cited):
             findings.append(
                 Finding("error", f"{rel}: citation @{key} is not in the bibliography.")
             )
-        for label in sorted({x for x in labels if labels.count(x) > 1}):
+        broken_refs = find_crossref_keys(prose) - label_scope
+        for key in sorted(broken_refs):
             findings.append(
-                Finding("error", f"{rel}: label #{label} is defined more than once.")
+                Finding(
+                    "error", f"{rel}: cross-reference @{key} has no matching label."
+                )
             )
-        if index == 0:
-            findings += _check_limits(settings, raw, path, meta, labels, variables)
+        if not is_book:
+            for label in sorted({x for x in labels if labels.count(x) > 1}):
+                findings.append(
+                    Finding(
+                        "error", f"{rel}: label #{label} is defined more than once."
+                    )
+                )
+
+    if is_book:
+        for label in sorted({x for x in book_labels if book_labels.count(x) > 1}):
+            findings.append(
+                Finding(
+                    "error",
+                    f"{_rel(doc_dir, settings)}: label #{label} is defined more than "
+                    "once across the book.",
+                )
+            )
+        findings += _check_book_limits(settings, parsed_docs, variables)
+    elif parsed_docs:
+        main_doc = parsed_docs[_main_doc_index(parsed_docs, explicit_order)]
+        findings += _check_limits(
+            settings,
+            main_doc.raw,
+            main_doc.path,
+            main_doc.meta,
+            main_doc.labels,
+            variables,
+        )
+    return findings
+
+
+def _body_word_count(
+    settings: Settings, raw: str, path: Path, variables: Mapping[str, Any]
+) -> int:
+    generated_dir = (settings.document_dir / "generated").resolve()
+    expanded = expand_includes(
+        raw,
+        path.parent,
+        doc_dir=settings.document_dir,
+        _stack=frozenset({path.resolve()}),
+        strip_html_comments=True,
+        exclude_dir=generated_dir,
+    )
+    return count_words(_substitute_vars(expanded, variables))
+
+
+def _check_book_limits(
+    settings: Settings, docs: list[_ParsedDoc], variables: Mapping[str, Any]
+) -> list[Finding]:
+    findings = []
+    book_rel = _rel(settings.document_dir, settings)
+    if settings.max_words is not None:
+        words = sum(_body_word_count(settings, d.raw, d.path, variables) for d in docs)
+        if words > settings.max_words:
+            findings.append(
+                Finding(
+                    "warning",
+                    f"{book_rel}: about {words} words across the book, over the "
+                    f"limit of {settings.max_words}.",
+                )
+            )
+    if settings.max_abstract_words is not None:
+        for d in docs:
+            abstract = d.meta.get("abstract")
+            if isinstance(abstract, str):
+                words = count_words(_substitute_vars(abstract, variables))
+                if words > settings.max_abstract_words:
+                    findings.append(
+                        Finding(
+                            "warning",
+                            f"{d.rel}: abstract has about {words} words, over the "
+                            f"limit of {settings.max_abstract_words}.",
+                        )
+                    )
+    items = {x for d in docs for x in d.labels if x.startswith(("fig-", "tbl-"))}
+    if (
+        settings.max_display_items is not None
+        and len(items) > settings.max_display_items
+    ):
+        findings.append(
+            Finding(
+                "warning",
+                f"{book_rel}: {len(items)} display items (figures plus tables) "
+                f"across the book, over the limit of {settings.max_display_items}.",
+            )
+        )
     return findings
 
 
@@ -453,12 +804,7 @@ def _check_limits(
     findings = []
     rel = _rel(path, settings)
     if settings.max_words is not None:
-        # Text includes count; generated tables don't.
-        own = INCLUDE_RE.sub(
-            lambda m: "" if _argument(m).startswith("generated/") else m.group(0), raw
-        )
-        text = _substitute_vars(expand_includes(own, path.parent), variables)
-        words = count_words(text)
+        words = _body_word_count(settings, raw, path, variables)
         if words > settings.max_words:
             findings.append(
                 Finding(
@@ -501,13 +847,17 @@ def pre_render(root: Path | None = None) -> int:
     try:
         settings = load_settings(root or find_root())
         variables = read_variables(variables_path(settings))
-        outdated, missing = [], []
+        outdated, missing, not_found = [], [], []
         for notebook in settings.notebooks:
-            reasons = stale_reasons(notebook, settings, variables)
+            name = notebook_name(notebook)
+            if not notebook.is_file():
+                not_found.append(name)
+                continue
+            reasons = stale_reasons(notebook, settings, variables, include_inputs=True)
             if reasons == ["missing"]:
-                missing.append(notebook_name(notebook))
+                missing.append(name)
             elif reasons:
-                outdated.append(notebook_name(notebook))
+                outdated.append(name)
     except Exception as error:  # never break a render
         print(f"Note: freshness check skipped ({error})")
         return 0
@@ -516,8 +866,15 @@ def pre_render(root: Path | None = None) -> int:
         parts.append(f"outputs of {', '.join(outdated)} are older than the analysis")
     if missing:
         parts.append(f"outputs of {', '.join(missing)} are missing")
+    if not_found:
+        parts.append(f"listed notebook(s) {', '.join(not_found)} do not exist")
     if parts:
-        print(f"Warning: {'; '.join(parts)}; run: uv run doc-compute --outdated")
+        suffix = (
+            "; run: uv run doc-compute --outdated"
+            if (outdated or missing)
+            else " (check [tool.doc-check] in pyproject.toml)"
+        )
+        print(f"Warning: {'; '.join(parts)}{suffix}")
     return 0
 
 

@@ -15,8 +15,16 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from my_project.literate import read_variables, stale_reasons, variables_path
-from my_project.settings import Settings, load_settings, notebook_name
+from my_project.literate import (
+    read_variables,
+    stale_reasons,
+    variables_path,
+)
+from my_project.settings import (
+    Settings,
+    load_settings,
+    notebook_name,
+)
 
 
 class ComputeError(RuntimeError):
@@ -34,9 +42,18 @@ def select_notebooks(
             f"Unknown notebook {', '.join(unknown)}; choose from: {', '.join(by_name)}"
         )
     selected = [nb for name, nb in by_name.items() if not names or name in names]
+    missing = [
+        nb.relative_to(settings.root).as_posix() for nb in selected if not nb.is_file()
+    ]
+    if missing:
+        raise FileNotFoundError(f"Listed notebook(s) not found: {', '.join(missing)}")
     if outdated_only:
         variables = read_variables(variables_path(settings))
-        selected = [nb for nb in selected if stale_reasons(nb, settings, variables)]
+        selected = [
+            nb
+            for nb in selected
+            if stale_reasons(nb, settings, variables, include_inputs=True)
+        ]
     return selected
 
 
@@ -65,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         settings = load_settings()
         notebooks = select_notebooks(settings, args.names, args.outdated)
-    except (ValueError, FileNotFoundError) as error:
+    except (ValueError, OSError) as error:
         print(f"doc-compute: {error}", file=sys.stderr)
         return 2
     if not notebooks:

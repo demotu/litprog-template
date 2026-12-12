@@ -195,8 +195,8 @@ numbers are formatted (`fmt(8504)` gives `8,504`). Groups nest:
 1. Build a pandas DataFrame in the notebook, with the column names you want
    printed.
 2. Add it to the export call:
-   `tables={"summary": Table(df, "Caption.", decimals=1)}`. `decimals` can also
-   be a dict per column.
+   `tables={"summary": Table(df, "Caption.", decimals=1)}`. `decimals` and
+   `thousands` can also be dicts per column (e.g. `thousands={"Year": False}`).
 3. Run the notebook, then put the table in the document and cite it:
 
    ```markdown
@@ -270,8 +270,8 @@ front matter included) and the notebooks' outputs.
 | Rule | Level |
 |---|---|
 | A `{{< var >}}` key that is not in `_variables.yml` | error |
-| A citation key that is not in the bibliography | error |
-| An included file or a figure that does not exist | error |
+| A citation key that is not in the bibliography, or a broken `@fig-` / `@tbl-` / `@eq-` cross-reference | error |
+| An included file (or circular include) or a figure (including required output formats) that does not exist | error |
 | A notebook whose outputs are outdated (notebook, code in `src/` or library versions changed) | error (warning with `--allow-stale`) |
 | A group in `_variables.yml` that no listed notebook produces, or a listed notebook with no outputs | error |
 | A label (`#fig-...`, `#tbl-...`) defined twice in one document | error |

@@ -19,6 +19,17 @@ def test_fmt():
     assert fmt(-0.04, 1) == "0.0"
 
 
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_fmt_rejects_non_finite(bad):
+    with pytest.raises(ValueError):
+        fmt(bad, 1)
+
+
+def test_fmt_rejects_bool():
+    with pytest.raises(TypeError):
+        fmt(True)
+
+
 def test_table_markdown():
     df = pd.DataFrame({"site": ["north", "a|b"], "mean": [1.234, 5.0]})
     text = table_markdown(Table(df, "Mean temperature."), "tbl-summary")
@@ -30,6 +41,31 @@ def test_table_markdown():
         "",
         ": Mean temperature. {#tbl-summary}",
     ]
+
+
+def test_table_missing_values_and_sanitization():
+    df = pd.DataFrame(
+        {
+            "Site | Name": ["a\nb", None],
+            "Days": pd.array([10, pd.NA], dtype="Int64"),
+            "Mean": [1.5, float("nan")],
+            "Date": pd.to_datetime(["2026-01-01", pd.NaT]),
+        }
+    )
+    text = table_markdown(Table(df, "Line 1\nLine 2."), "tbl-na")
+    lines = text.splitlines()
+    assert lines[0] == "| Site \\| Name | Days | Mean | Date |"
+    assert lines[2].startswith("| a b | 10 | 1.5 |")
+    assert lines[3] == "|  |  |  |  |"
+    assert lines[-1] == ": Line 1 Line 2. {#tbl-na}"
+
+
+def test_table_thousands_option():
+    df = pd.DataFrame({"Year": [2026], "Count": [8504]})
+    text = table_markdown(Table(df, "Cap.", thousands={"Year": False}), "tbl-year")
+    assert "| 2026 | 8,504 |" in text.splitlines()
+    plain = table_markdown(Table(df, "Cap.", thousands=False), "tbl-plain")
+    assert "| 2026 | 8504 |" in plain.splitlines()
 
 
 def test_table_decimals_per_column():
@@ -90,3 +126,22 @@ def test_write_figure_keeps_manual_positions(tmp_path):
     ax.set_position([0.3, 0.3, 0.4, 0.4])
     write_figure(fig, tmp_path / "m")
     assert ax.get_position().bounds == pytest.approx((0.3, 0.3, 0.4, 0.4))
+
+
+def test_write_figure_colorbar_ignores_earlier_draws(tmp_path):
+    import io
+
+    configure_matplotlib()
+
+    def make():
+        fig = Figure(figsize=(6, 4), layout="constrained")
+        ax = fig.add_subplot()
+        im = ax.imshow([[1, 2], [3, 4]])
+        fig.colorbar(im, ax=ax)
+        return fig
+
+    shown = make()
+    shown.savefig(io.BytesIO(), format="png", dpi=200)
+    a = write_figure(shown, tmp_path / "c1")
+    b = write_figure(make(), tmp_path / "c2")
+    assert all(x.read_bytes() == y.read_bytes() for x, y in zip(a, b, strict=True))

@@ -14,7 +14,12 @@ def _():
         load_measurements,
         monthly_means,
     )
-    from my_project.literate import Table, configure_matplotlib, export, fmt
+    from my_project.literate import (
+        Table,
+        configure_matplotlib,
+        export,
+        fmt,
+    )
     from my_project.paths import DATA_RAW
     from my_project.plots import plot_distribution
 

@@ -14,8 +14,8 @@ analysis:
   coldest_mean: '7.6'
   provenance:
     notebook: notebooks/analysis.py
-    notebook_sha256: db29baf249900aa1
-    code_sha256: 9372615b17760775
+    notebook_sha256: d5a396f19d34c265
+    code_sha256: 3b6de51bd6529376
     dependencies_sha256: 849da7e917ecd37f
     inputs:
       data/raw/measurements.csv: 06bc052673208d68
@@ -26,8 +26,8 @@ supplementary:
   max_month_mean: '15.9'
   provenance:
     notebook: notebooks/supplementary.py
-    notebook_sha256: dc2e7efe34b79c9b
-    code_sha256: 9372615b17760775
+    notebook_sha256: 1e6b86d2e23bbca5
+    code_sha256: 3b6de51bd6529376
     dependencies_sha256: 849da7e917ecd37f
     inputs:
       data/raw/measurements.csv: 06bc052673208d68
