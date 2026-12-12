@@ -63,13 +63,13 @@ def test_main_nothing_outdated(project, monkeypatch, capsys):
     assert "Nothing to compute" in capsys.readouterr().out
 
 
-def test_select_outdated_detects_changed_input(project):
+def test_select_outdated_ignores_changed_input(project):
     s = load_settings(project)
     export(s.notebooks[0], {"n": "1"}, inputs=["data/raw/x.csv"], settings=s)
     export(s.notebooks[1], {"n": "2"}, settings=s)
     assert select_notebooks(s, outdated_only=True) == []
     (project / "data/raw/x.csv").write_text("changed\n")
-    assert select_notebooks(s, outdated_only=True) == [s.notebooks[0]]
+    assert select_notebooks(s, outdated_only=True) == []
 
 
 def test_main_missing_notebook_exit_code(project, monkeypatch, capsys):

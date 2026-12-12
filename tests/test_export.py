@@ -156,3 +156,53 @@ def test_input_through_symlinked_root_and_linked_data(s, one, tmp_path):
     export(one, {}, inputs=[root_link / "data" / "linked" / "data.csv"], settings=s)
     prov = read_variables(variables_path(s))["one"]["provenance"]
     assert list(prov["inputs"]) == ["data/linked/data.csv"]
+
+
+@pytest.mark.parametrize("with_tables", [True, False])
+def test_yaml_replace_failure_restores_outputs(s, one, df, monkeypatch, with_tables):
+    import os
+
+    out = export(one, {"n": 1}, tables={"old": Table(df, "Old.")}, settings=s)
+    old_yaml = variables_path(s).read_bytes()
+    old_table = (out / "tables/tbl_old.qmd").read_bytes()
+
+    def denied(src, dst):
+        assert dst == variables_path(s)
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(os, "replace", denied)
+    tables = {"new": Table(df, "New.")} if with_tables else {}
+    with pytest.raises(PermissionError):
+        export(one, {"n": 2}, tables=tables, settings=s)
+    assert variables_path(s).read_bytes() == old_yaml
+    assert (out / "tables/tbl_old.qmd").read_bytes() == old_table
+    assert not (out / "tables/tbl_new.qmd").exists()
+
+
+def _parallel_export(notebook, barrier):
+    barrier.wait(timeout=30)
+    export(notebook, {"value": notebook.stem})
+
+
+def test_two_processes_publish_together(s):
+    import multiprocessing
+
+    ctx = multiprocessing.get_context("spawn")
+    barrier = ctx.Barrier(2)
+    workers = [
+        ctx.Process(target=_parallel_export, args=(nb, barrier)) for nb in s.notebooks
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=60)
+        assert worker.exitcode == 0
+    groups = read_variables(variables_path(s))
+    assert {k: g["value"] for k, g in groups.items()} == {"one": "one", "two": "two"}
+
+
+@pytest.mark.parametrize("inputs", ["{1: abc}", "{data: 123}", "{data: abc}"])
+def test_malformed_input_records(s, inputs):
+    variables_path(s).write_text(f"one: {{provenance: {{inputs: {inputs}}}}}")
+    with pytest.raises(ValueError, match="doc-compute"):
+        read_variables(variables_path(s))

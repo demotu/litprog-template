@@ -57,7 +57,9 @@ def test_this_test_survives_the_rename():
     assert OLD_PACKAGE not in text and OLD_NAME not in text
 
 
-@pytest.mark.parametrize("bad_name", ["class", "my--study", "a", OLD_NAME])
+@pytest.mark.parametrize(
+    "bad_name", ["class", "my--study", "a", "aux", "COM1", OLD_NAME]
+)
 def test_rename_rejects_invalid_names(tmp_path, bad_name):
     write(tmp_path, f"src/{OLD_PACKAGE}/__init__.py", "")
     script = write(tmp_path, "scripts/rename_project.py", "")
@@ -94,7 +96,7 @@ def test_renamed_repo_stays_ruff_clean(tmp_path):
         ),
     )
     renamed = subprocess.run(
-        [sys.executable, "scripts/rename_project.py", "temperature-study"],
+        [sys.executable, "scripts/rename_project.py", "longitudinal-temperature-study"],
         cwd=dst,
         capture_output=True,
         text=True,

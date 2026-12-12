@@ -5,6 +5,7 @@
 #   make preview  live preview            make check   check the document
 #   make edit     open marimo             make test    run the tests
 
+.NOTPARALLEL:
 .PHONY: all compute render preview check edit test
 
 all: compute render check

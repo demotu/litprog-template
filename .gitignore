@@ -24,3 +24,6 @@ data/processed/*
 .DS_Store
 Thumbs.db
 .idea/
+
+# Cross-process notebook publication lock
+.doc-export.lock

@@ -1,8 +1,5 @@
-// Quarto runs this script before every render and preview (`pre-render` in
-// _quarto.yml), with the Deno that comes with Quarto, so it works even where
-// uv is not installed. It asks `uv run doc-check --pre-render` whether the
-// notebooks' outputs are up to date. It never stops the render: if uv is
-// missing or fails, it prints a note and the render goes on.
+// Quarto runs this with its bundled Deno before rendering. Use the existing
+// environment and let rendering continue if the freshness check cannot run.
 
 const note = (reason: string) =>
   console.log(`Note: freshness check skipped (${reason})`);
@@ -10,6 +7,7 @@ const note = (reason: string) =>
 try {
   const result = await new Deno.Command("uv", {
     args: ["run", "--no-sync", "--quiet", "doc-check", "--pre-render"],
+    env: { PYTHONIOENCODING: "utf-8" },
     stdout: "piped",
     stderr: "piped",
   }).output();

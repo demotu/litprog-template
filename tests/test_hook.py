@@ -63,3 +63,28 @@ def test_hook_warns_when_outputs_are_outdated(project):
     assert result.returncode == 0, result.stderr
     assert "Warning:" in result.stdout
     assert "uv run doc-compute --outdated" in result.stdout
+
+
+def test_nested_include_matches_quarto(project):
+    from my_project.check import expand_includes
+
+    doc = project / "document"
+    source = "{{< include parts/_outer.qmd >}}\n"
+    write(doc, "index.qmd", source)
+    write(doc, "parts/_outer.qmd", "{{< include _inner.qmd >}}\n")
+    write(doc, "_inner.qmd", "MainDirectoryMarker\n")
+    write(doc, "parts/_inner.qmd", "WrongDirectoryMarker\n")
+    result = subprocess.run(
+        [QUARTO, "render", "index.qmd", "--to", "html"],
+        cwd=doc,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    for text in (
+        expand_includes(source, doc),
+        (doc / "index.html").read_text(encoding="utf-8"),
+    ):
+        assert "MainDirectoryMarker" in text
+        assert "WrongDirectoryMarker" not in text

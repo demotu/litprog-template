@@ -7,8 +7,8 @@ project:
   # The documents to render. Table fragments in generated/ are not listed.
   render: [index.qmd, supplementary.qmd]
   # Before each render (and preview), warn if notebook outputs are outdated.
-  # _freshness.ts runs `uv run doc-check --pre-render` and never stops the
-  # render, even without uv. `uv run doc-check` does the full check.
+  # _freshness.ts skips the check if uv or the environment is unavailable.
+  # Run `uv run doc-check` for the full check, including input data.
   pre-render: _freshness.ts
 
 quarto-required: ">=1.11"

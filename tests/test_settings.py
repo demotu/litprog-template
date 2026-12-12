@@ -52,7 +52,7 @@ def test_notebook_name_accepts():
 
 
 def test_normalize_package_name():
-    assert normalize_package_name("My_Project.Demo") == "my-project-demo"
+    assert normalize_package_name("Sample_Project.Demo") == "sample-project-demo"
 
 
 def test_load_settings_rejects_duplicate_notebook_names(tmp_path):
@@ -83,4 +83,10 @@ def test_load_settings_validates_types(tmp_path, line):
         f'[project]\nname = "demo"\n[tool.doc-check]\n{line}\n',
     )
     with pytest.raises(ValueError):
+        load_settings(tmp_path)
+
+
+def test_bad_tool_table(tmp_path):
+    write(tmp_path, "pyproject.toml", "tool = 1")
+    with pytest.raises(ValueError, match="tool"):
         load_settings(tmp_path)

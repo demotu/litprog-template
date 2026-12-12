@@ -44,7 +44,7 @@ jobs:
             git add --intent-to-add -- document/generated
           fi
           git diff --exit-code HEAD -- document/_variables.yml "document/generated/*/tables/*"
-          git diff --exit-code --diff-filter=AD HEAD -- "document/generated/*/figures/*"
+          git diff --exit-code --no-renames --diff-filter=AD HEAD -- "document/generated/*/figures/*"
       - name: Render
         run: uv run quarto render document
       - name: Check document

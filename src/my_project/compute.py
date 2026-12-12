@@ -52,7 +52,7 @@ def select_notebooks(
         selected = [
             nb
             for nb in selected
-            if stale_reasons(nb, settings, variables, include_inputs=True)
+            if stale_reasons(nb, settings, variables, include_inputs=False)
         ]
     return selected
 
@@ -70,6 +70,8 @@ def run_notebooks(settings: Settings, notebooks: Sequence[Path]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(
         prog="doc-compute",
         description="Run the notebooks that publish results to the document.",

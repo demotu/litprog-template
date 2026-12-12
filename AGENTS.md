@@ -18,7 +18,8 @@ number, table and figure and write them to files; Quarto only typesets them.**
 - `tests/`: pytest tests for `src/`.
 - `document/`: the Quarto project. `_quarto.yml`, the `.qmd` documents,
   `references.bib`, `reference.docx` (Word styles), `_freshness.ts` (the
-  pre-render hook: it runs `uv run doc-check --pre-render` and never fails).
+  pre-render hook runs `uv run --no-sync --quiet doc-check --pre-render`
+  and skips the check if uv or the environment is unavailable).
 - `document/_variables.yml` and `document/generated/`: written by the
   notebooks. Committed, never edited by hand.
 - `document/_build/`: rendered PDF, Word and HTML. Not committed.
@@ -71,13 +72,14 @@ interactive servers for humans; don't run them unless asked.
    `![Caption.](generated/<notebook>/figures/fig_<key>){#fig-<key>}` and cite
    it as `@fig-<key>`.
 7. **To add a notebook:** copy an existing one to `notebooks/<name>.py`
-   (`<name>`: lowercase letters, digits, underscores; not `provenance`), add it
+   (use `[a-z][a-z0-9_]*` and avoid the reserved name `provenance`), add it
    to `[tool.doc-check] notebooks` in `pyproject.toml`, and run
    `uv run doc-compute <name>`. Table and figure names must not clash with
    other notebooks feeding the same document.
 8. **Code goes in `src/my_project/`, with tests.** Notebooks call it and stay
    thin. Declare data files the results depend on with `inputs=[...]` in
-   `export`.
+   `export`. Only the full checker verifies input hashes. After a data-only
+   change, run the affected notebooks explicitly or run `uv run doc-compute`.
 9. **marimo rules:** each cell is a function decorated with `@app.cell`; a
    variable may be defined in only one cell; prefix cell-local names with `_`.
    Run `uv run marimo check notebooks` after editing a notebook.

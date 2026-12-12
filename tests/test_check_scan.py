@@ -54,7 +54,8 @@ def test_split_front_matter():
 def test_expand_includes_nested(tmp_path):
     write(tmp_path, "a.qmd", "A {{< include sub/b.qmd >}}")
     write(tmp_path, "sub/b.qmd", "B {{< include c.qmd >}}")
-    write(tmp_path, "sub/c.qmd", "C")
+    write(tmp_path, "c.qmd", "C")
+    write(tmp_path, "sub/c.qmd", "wrong")
     assert expand_includes((tmp_path / "a.qmd").read_text(), tmp_path) == "A B C"
 
 

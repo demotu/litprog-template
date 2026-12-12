@@ -73,12 +73,16 @@ def _(df, plot_distribution):
 
 
 @app.cell
-def _(MONTHS, MONTH_NAMES, fmt, monthly):
+def _(MONTH_NAMES, fmt, monthly):
     _top = monthly.loc[monthly["mean"].idxmax()]
+    _month = _top["month"]
+    _name = MONTH_NAMES[_month.month - 1]
     variables = {
         "n_months": fmt(monthly["month"].nunique()),
         "max_month_site": _top["site"],
-        "max_month_name": MONTH_NAMES[MONTHS.index(_top["month"])],
+        "max_month_name": f"{_name} {_month.year}"
+        if monthly["month"].dt.year.nunique() > 1
+        else _name,
         "max_month_mean": fmt(_top["mean"], 1),
     }
     variables
@@ -86,10 +90,15 @@ def _(MONTHS, MONTH_NAMES, fmt, monthly):
 
 
 @app.cell
-def _(Table, data_file, export, fig_distribution, monthly, variables):
+def _(MONTHS, Table, data_file, export, fig_distribution, monthly, variables):
     # One row per site, one column per month, months in calendar order.
-    _months = list(dict.fromkeys(monthly["month"]))
-    _wide = monthly.pivot(index="site", columns="month", values="mean")[_months]
+    _wide = monthly.pivot(index="site", columns="month", values="mean").sort_index(
+        axis=1
+    )
+    _years = monthly["month"].dt.year.nunique() > 1
+    _wide.columns = [
+        MONTHS[_p.month - 1] + (f" {_p.year}" if _years else "") for _p in _wide.columns
+    ]
     _table = _wide.reset_index().rename(columns={"site": "Site"})
     _table.columns.name = None
     export(

@@ -208,6 +208,7 @@ def test_missing_group_reported_once(ok_project):
 
 
 def test_custom_crossref_is_not_a_citation(ok_project):
+    append(ok_project, "document/_quarto.yml", "crossref: {custom: [{key: sfig}]}")
     append(
         ok_project,
         "document/index.qmd",
@@ -298,6 +299,7 @@ def test_book_checks_labels_crossrefs_and_limits_across_chapters(project):
         "{{< include ../generated/one/tables/tbl_summary.qmd >}}\n\n"
         "![Plot](/generated/one/figures/fig_plot){#fig-plot}\n",
     )
+    append(s, "document/_quarto.yml", "crossref: {custom: [{key: sfig}]}")
     assert errors(check_project(s)) == []
 
     # Book-wide limits aggregate across chapters while excluding ../generated tables.
@@ -315,14 +317,14 @@ def test_book_checks_labels_crossrefs_and_limits_across_chapters(project):
     )
 
 
-def test_pre_render_warns_on_changed_input_and_survives_missing_nb(
+def test_pre_render_ignores_changed_input_and_survives_missing_nb(
     ok_project_with_input, capsys
 ):
     s = ok_project_with_input
     (s.root / "data/raw/x.csv").write_text("changed\n")
     assert pre_render(s.root) == 0
     out = capsys.readouterr().out
-    assert "one" in out and "doc-compute --outdated" in out
+    assert out == ""
 
     s.notebooks[0].unlink()
     assert pre_render(s.root) == 0
@@ -344,3 +346,72 @@ def test_custom_document_and_package_paths_in_messages(tmp_path):
     write(tmp_path, "paper/index.qmd", "Hello.\n")
     msgs = errors(check_project(load_settings(tmp_path)))
     assert any("paper/_variables.yml" in m for m in msgs)
+
+
+def test_citations_and_capitalized_references(ok_project):
+    append(
+        ok_project,
+        "document/index.qmd",
+        "@Fig-plot and @Tbl-summary. [@Álvarez2020].\n\n"
+        "Costs went from $10 [@missing] to $20.\n\n"
+        "# Background {#background}\n\nSee [@background].",
+    )
+    messages = errors(check_project(ok_project))
+    assert len(messages) == 3
+    for key in ("Álvarez2020", "missing", "background"):
+        assert any(f"citation @{key} " in m for m in messages)
+
+
+def test_inline_csl_references(ok_project):
+    s = ok_project
+    append(s, "document/_quarto.yml", "references: [{id: shared, type: book}]")
+    write(
+        s.root,
+        "document/index.qmd",
+        "---\nreferences: [{id: local, type: book}]\n---\n[@local; @shared].",
+    )
+    assert errors(check_project(s)) == []
+
+
+def test_reference_image_missing(ok_project):
+    append(
+        ok_project,
+        "document/index.qmd",
+        "![Image][My Photo]\n\n[my photo]: <missing image.png>",
+    )
+    assert any("missing image.png" in m for m in errors(check_project(ok_project)))
+
+
+def test_hash_each_input_once_only_in_full_check(project, monkeypatch):
+    from my_project import check, literate
+
+    s = build(project, ["data/raw/x.csv"])
+    export(s.notebooks[1], {}, inputs=["data/raw/x.csv"], settings=s)
+    calls = []
+    original = literate.file_hash
+
+    def track(path):
+        if path.suffix == ".csv":
+            calls.append(path)
+        return original(path)
+
+    monkeypatch.setattr(literate, "file_hash", track)
+    monkeypatch.setattr(check, "file_hash", track)
+    assert pre_render(s.root) == 0
+    assert calls == []
+    assert check_project(s) == []
+    assert calls == [s.root / "data/raw/x.csv"]
+
+
+def test_legacy_output_encoding(ok_project, monkeypatch):
+    import io
+    import sys
+
+    append(ok_project, "document/index.qmd", "See [@東京].")
+    monkeypatch.chdir(ok_project.root)
+    buf = io.BytesIO()
+    out = io.TextIOWrapper(buf, encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", out)
+    assert main([]) == 1
+    out.flush()
+    assert b"1 error" in buf.getvalue()

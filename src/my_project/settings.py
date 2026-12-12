@@ -71,7 +71,10 @@ def load_settings(root: Path | None = None) -> Settings:
     if not isinstance(project, dict):
         raise ValueError("[project] in pyproject.toml must be a table.")
     project_name = _expect_str(project.get("name", root.name), "project.name")
-    tool = data.get("tool", {}).get("doc-check", {})
+    tools = data.get("tool", {})
+    if not isinstance(tools, dict):
+        raise ValueError("[tool] in pyproject.toml must be a table.")
+    tool = tools.get("doc-check", {})
     if not isinstance(tool, dict):
         raise ValueError("[tool.doc-check] in pyproject.toml must be a table.")
     document = _expect_str(tool.get("document", "document"), "document")

@@ -46,6 +46,8 @@ def main() -> None:
     if new_name == OLD_NAME:
         sys.exit(f"Project is already named {OLD_NAME!r}; choose a different name.")
     new_package = new_name.replace("-", "_")
+    if re.fullmatch(r"con|prn|aux|nul|(?:com|lpt)[1-9]", new_package):
+        sys.exit(f"Invalid name {new_name!r}: reserved by Windows.")
     if keyword.iskeyword(new_package):
         sys.exit(
             f"Invalid name {new_name!r}: {new_package!r} is a Python keyword "

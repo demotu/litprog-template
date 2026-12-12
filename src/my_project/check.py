@@ -17,8 +17,10 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import unquote
 
 import yaml
+from markdown_it import MarkdownIt
 
 from my_project.literate import (
     file_hash,
@@ -49,18 +51,19 @@ FENCED_CODE_RE = re.compile(
     r"^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*\r?$", re.M | re.S
 )
 INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
-MATH_RE = re.compile(r"\$\$.*?\$\$|\$[^$\n]+\$", re.S)
+MATH_RE = re.compile(
+    r"(?<!\\)\$\$.*?\$\$|(?<!\\)\$(?!\s)(?:\\\$|[^$\n])+(?<!\s)\$(?!\d)", re.S
+)
 STYLE_BLOCK_RE = re.compile(r"<style\b[^>]*>.*?</style>", re.I | re.S)
 EXAMPLE_LABEL_RE = re.compile(r"^[ \t]*\(@([A-Za-z0-9_-]+)\)", re.M)
 # Pandoc citation keys: start with a letter, digit or _, may contain inner
 # punctuation, never end with it. Not preceded by a word character, so e-mail
 # addresses don't count, nor by a backslash (\@ is an escaped @).
 CITATION_RE = re.compile(
-    r"(?<![\w.@/:\\])-?@(?:\{([^}]+)\}|([A-Za-z0-9_](?:[\w:.#$%&+?<>~/-]*\w)?))"
+    r"(?<![\w.@/:\\])-?@(?:\{([^}]+)\}|(\w(?:[\w:.#$%&+?<>~/-]*\w)?))"
 )
 # Quarto's built-in cross-reference types: figures, tables, equations,
-# sections, listings, theorem-like blocks and callouts. Any other @key that
-# matches a label in the same document is a custom cross-reference.
+# sections, listings, theorem-like blocks and callouts. See also crossref.custom.
 CROSSREF_PREFIXES = tuple(
     f"{kind}-"
     for kind in "fig tbl eq sec lst thm lem cor prp cnj def exm exr sol rem "
@@ -70,7 +73,7 @@ CHECKED_CROSSREF_PREFIXES = ("fig-", "tbl-", "eq-")
 ATTRIBUTE_BLOCK_RE = re.compile(r"\{([^{}\n]*)\}")
 QUOTED_RE = re.compile(r""""[^"]*"|'[^']*'""")
 ID_RE = re.compile(r"(?:^|\s)#([A-Za-z][\w:.-]*)")
-IMAGE_RE = re.compile(r"!\[(?:[^\[\]]|\[[^\]]*\])*\]\(\s*(?:<([^>\n]+)>|([^)\s]+))")
+MARKDOWN = MarkdownIt()
 BIB_ENTRY_RE = re.compile(r"^\s*@(\w+)\s*[{(]\s*([^,\s]+)\s*,", re.M)
 MAX_INCLUDE_DEPTH = 20
 
@@ -149,7 +152,7 @@ def expand_includes(
 ) -> str:
     """Replace each include shortcode by the file's text, recursively.
 
-    Paths are relative to the including file (or `doc_dir` when starting
+    Paths stay relative to the main document (or `doc_dir` when starting
     with `/`); missing files stay as they are.
     """
     if _depth >= MAX_INCLUDE_DEPTH:
@@ -172,7 +175,7 @@ def expand_includes(
             included = strip_comments(included)
         return expand_includes(
             included,
-            path.parent,
+            base_dir,
             _depth + 1,
             doc_dir=doc_dir,
             _stack=_stack | {resolved},
@@ -195,7 +198,9 @@ def _all_at_keys(text: str) -> set[str]:
     for braced, plain in CITATION_RE.findall(stripped):
         key = braced or plain
         if key not in examples:
-            keys.add(key)
+            # Quarto capitalizes the reference type at the start of a sentence.
+            lower = key[:1].lower() + key[1:]
+            keys.add(lower if lower.startswith(CROSSREF_PREFIXES) else key)
     return keys
 
 
@@ -223,8 +228,19 @@ def find_labels(text: str) -> list[str]:
 
 def find_figure_paths(text: str) -> list[str]:
     """Paths of local images, as written (often without an extension)."""
-    paths = [a or b for a, b in IMAGE_RE.findall(strip_code(text))]
-    return [p for p in paths if "://" not in p and not p.startswith("data:")]
+    paths = []
+    for token in MARKDOWN.parse(text):
+        for child in token.children or ():
+            if child.type != "image":
+                continue
+            src = child.attrGet("src")
+            if (
+                isinstance(src, str)
+                and not src.startswith(("//", "data:"))
+                and "://" not in src
+            ):
+                paths.append(unquote(src))
+    return paths
 
 
 def flatten_keys(variables: Mapping[str, Any], prefix: str = "") -> set[str]:
@@ -473,6 +489,7 @@ def _check_freshness(
                     f"{vars_rel} and {gen_rel}, then run: uv run doc-compute",
                 )
             )
+    input_hashes: dict[Path, str] = {}
     for name, group in variables.items():
         inputs = group.get("provenance", {}).get("inputs", {})
         if name not in names or not isinstance(inputs, Mapping):
@@ -486,7 +503,10 @@ def _check_freshness(
                         f"input {rel} of {name} is missing here; cannot verify it.",
                     )
                 )
-            elif file_hash(path) != recorded:
+                continue
+            if path not in input_hashes:
+                input_hashes[path] = file_hash(path)
+            if input_hashes[path] != recorded:
                 findings.append(
                     Finding(
                         "error" if strict else "warning",
@@ -679,7 +699,7 @@ def check_project(
                 )
             else:
                 valid_bibs.append(bib)
-        known_refs: set[str] = set()
+        known_refs = _csl_ids(config) | _csl_ids(meta)
         for bib in valid_bibs:
             try:
                 known_refs |= bibliography_keys([bib])
@@ -692,7 +712,15 @@ def check_project(
                 )
         prose = _prose_for_citations(meta, body)
         label_scope = book_label_set if is_book else set(labels)
-        cited = find_citation_keys(prose) - known_refs - label_scope
+        custom = set()
+        for source in (config, meta):
+            crossref = source.get("crossref")
+            if isinstance(crossref, dict):
+                for item in crossref.get("custom") or []:
+                    if isinstance(item, dict) and isinstance(item.get("key"), str):
+                        custom.add(item["key"] + "-")
+        custom_labels = {k for k in label_scope if k.startswith(tuple(custom))}
+        cited = find_citation_keys(prose) - known_refs - custom_labels
         for key in sorted(cited):
             findings.append(
                 Finding("error", f"{rel}: citation @{key} is not in the bibliography.")
@@ -853,7 +881,7 @@ def pre_render(root: Path | None = None) -> int:
             if not notebook.is_file():
                 not_found.append(name)
                 continue
-            reasons = stale_reasons(notebook, settings, variables, include_inputs=True)
+            reasons = stale_reasons(notebook, settings, variables, include_inputs=False)
             if reasons == ["missing"]:
                 missing.append(name)
             elif reasons:
@@ -883,6 +911,8 @@ def _plural(n: int, word: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(
         prog="doc-check",
         description="Check that the document and the notebooks' outputs agree.",

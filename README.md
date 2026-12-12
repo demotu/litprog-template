@@ -5,8 +5,8 @@ report, a thesis or course notes. **marimo notebooks compute every number,
 table and figure and write them to files; Quarto only typesets them.** No
 document runs code.
 
-It works the same on macOS, Ubuntu and Windows, from an editor, a plain
-terminal or an AI assistant.
+Use the same commands on macOS, Ubuntu and Windows in an editor, a terminal
+or an AI assistant.
 
 ## Why computing and writing are separate
 
@@ -73,8 +73,9 @@ document (`document/index.qmd`) and `notebooks/supplementary.py` feeds
    [Positron](https://positron.posit.co/). The editor is optional: every step
    is a terminal command.
 
-You don't need to install Python or Quarto: `uv sync` installs both, at the
-versions pinned in `uv.lock`, inside the project.
+`uv sync` selects Python 3.13 from `.python-version` and downloads it if needed.
+The Python patch version can vary. Quarto and the other packages are pinned
+in `uv.lock` and installed in the project's environment.
 
 **When to use Quarto's own installer instead.** The Quarto that uv installs
 only works inside the project (through `uv run` or the editor). Install Quarto
@@ -165,9 +166,10 @@ it and writes its outputs, like `uv run doc-compute analysis`.
   the browser. marimo reruns dependent cells as you edit, so the export cell
   rewrites the outputs whenever its inputs change.
 
-Each render first runs a quick freshness check (`document/_freshness.ts`,
-which Quarto runs itself, so it works even on a computer without uv). If a notebook changed after
-its outputs were written, you see a warning such as:
+Before rendering, Quarto runs `document/_freshness.ts`. The hook calls
+`uv run --no-sync --quiet doc-check --pre-render` in the existing environment.
+If uv or the environment is unavailable, it prints a note and skips the check.
+Rendering continues. A notebook edit produces a warning like this one.
 
 ```text
 Warning: outputs of analysis are older than the analysis; run: uv run doc-compute --outdated
@@ -222,8 +224,10 @@ numbers are formatted (`fmt(8504)` gives `8,504`). Groups nest:
 
 ### Add a notebook
 
-1. Copy `notebooks/supplementary.py` to a new name made of lowercase letters,
-   digits and underscores, such as `notebooks/chapter_2.py`. The name becomes
+1. Copy `notebooks/supplementary.py` to a file such as `notebooks/chapter_2.py`.
+   Start with a lowercase letter and use only lowercase letters, digits and
+   underscores (`[a-z][a-z0-9_]*`). The name `provenance` is reserved.
+   The name becomes
    the group in `_variables.yml` and the folder under `document/generated/`.
 2. Add it to the list in `pyproject.toml`:
 
@@ -248,6 +252,10 @@ Pass the data files to the export call (`inputs=[DATA_RAW / "file.csv"]`). Their
 hashes are recorded, and `doc-check` warns when a file changed after the
 notebook last ran (an error with `uv run doc-check --strict`).
 
+Pre-render and `doc-compute --outdated` check notebook source, package code
+and runtime dependency versions. They skip input files so previews stay fast.
+After changing only data, run `uv run doc-compute` or name the affected notebook.
+
 ## Edited by hand, or generated
 
 | Path | Who writes it | Committed |
@@ -259,13 +267,21 @@ notebook last ran (an error with `uv run doc-check --strict`).
 | `document/_build/` | Quarto | no |
 | `.venv/` | uv | no |
 
-Generated files say so in their first line, and VS Code and Positron open them
-read-only.
+The first line of the variables file and each table identifies its source.
+Figures carry the same information in their metadata. The editor settings
+mark generated files read-only.
+
+Each export stages its files and locks the shared variables file during
+publication. If replacing the YAML fails, the exporter restores the previous
+tables and figures. Wait for computation to finish before rendering.
 
 ## What `doc-check` verifies
 
 `uv run doc-check` reads the documents Quarto renders (includes expanded,
-front matter included) and the notebooks' outputs.
+front matter included) and the notebooks' outputs. Resolve nested includes
+relative to the main document, or start a path with `/` for the Quarto project
+root. The checker recognizes inline and reference-style Markdown images,
+bibliography files and inline YAML `references`.
 
 | Rule | Level |
 |---|---|
@@ -406,8 +422,8 @@ whole workflow.
 - **The editor doesn't pick up the environment.** Run **Python: Select
   Interpreter** and choose `.venv`.
 - **Figures changed although the analysis did not.** Library upgrades can
-  change figure files slightly. CI compares only values and tables, never
-  figures.
+  change figure files slightly. CI compares values and tables exactly. For
+  figures it checks filenames and ignores differences in file contents.
 
 ## Credits
 

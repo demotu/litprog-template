@@ -145,3 +145,13 @@ def test_write_figure_colorbar_ignores_earlier_draws(tmp_path):
     a = write_figure(shown, tmp_path / "c1")
     b = write_figure(make(), tmp_path / "c2")
     assert all(x.read_bytes() == y.read_bytes() for x, y in zip(a, b, strict=True))
+
+
+def test_large_integers_are_exact():
+    import numpy as np
+
+    n = 9007199254740993
+    assert fmt(n) == "9,007,199,254,740,993"
+    assert fmt(np.int64(n), 2, thousands=False) == "9007199254740993.00"
+    df = pd.DataFrame({"id": [n]})
+    assert fmt(n) in table_markdown(Table(df, "IDs"), "tbl-ids")

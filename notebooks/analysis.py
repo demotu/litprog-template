@@ -42,9 +42,9 @@ def _(mo):
     # Analysis for the main document
 
     This notebook computes every number, table and figure that
-    `document/index.qmd` shows. Its reusable code lives in `src/my_project/`
-    and is tested. The last cell publishes the results with one `export(...)`
-    call; Quarto then only typesets them.
+    `document/index.qmd` shows. It calls tested functions from `src/`.
+    The last cell publishes the results with one `export(...)` call.
+    Quarto then typesets them.
 
     Run it with `uv run doc-compute analysis` (or open it with
     `uv run marimo edit notebooks`; editing also re-exports).

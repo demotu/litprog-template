@@ -53,7 +53,7 @@ def monthly_means(df: pd.DataFrame) -> pd.DataFrame:
         .reset_index()
         .sort_values(["site", "period"])
     )
-    means["month"] = [MONTHS[p.month - 1] for p in means["period"]]
+    means["month"] = means["period"]
     return (
         means[["site", "month", "temperature_c"]]
         .rename(columns={"temperature_c": "mean"})
