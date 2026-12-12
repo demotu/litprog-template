@@ -1,0 +1,33 @@
+# Quarto project for the document. Quarto only typesets: every number, table
+# and figure comes from the notebooks (uv run doc-compute). Render with
+#   uv run quarto render document
+project:
+  type: default
+  output-dir: _build
+  # The documents to render. Table fragments in generated/ are not listed.
+  render: [index.qmd, supplementary.qmd]
+  # Before each render (and preview), warn if notebook outputs are outdated.
+  # _freshness.ts runs `uv run doc-check --pre-render` and never stops the
+  # render, even without uv. `uv run doc-check` does the full check.
+  pre-render: _freshness.ts
+
+quarto-required: ">=1.11"
+
+# References: one BibTeX file for every document. To follow a journal's style,
+# download its .csl file (https://www.zotero.org/styles) and uncomment `csl`.
+bibliography: references.bib
+link-citations: true
+# csl: csl/<journal>.csl
+
+# Output formats. Figures are referenced without an extension: SVG for PDF
+# (Typst, no LaTeX needed) and HTML, PNG for Word.
+format:
+  typst:
+    default-image-extension: svg
+  docx:
+    reference-doc: reference.docx # fonts and styles for Word output
+    default-image-extension: png
+  html:
+    embed-resources: true # one self-contained file
+    toc: true
+    default-image-extension: svg

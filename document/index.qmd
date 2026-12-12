@@ -1,0 +1,75 @@
+---
+title: "Temperature across sites: a literate-programming example"
+author: "Your Name"
+date: today
+abstract: |
+  We summarise {{< var analysis.n_records >}} daily temperature readings from
+  {{< var analysis.n_sites >}} sites, taken between
+  {{< var analysis.period_start >}} and {{< var analysis.period_end >}}.
+  The {{< var analysis.warmest_site >}} site was the warmest, with a mean of
+  {{< var analysis.warmest_mean >}} °C. Every number in this document comes
+  from a notebook; none is typed by hand.
+---
+
+<!--
+Numbers: the var shortcode prints a value from _variables.yml by its key,
+written notebook.name: the "analysis" values above come from
+notebooks/analysis.py. Never type a result by hand.
+-->
+
+## Introduction
+
+Text about an analysis and the analysis itself tend to drift apart: a number
+changes in the code but not in the text. Literate programming keeps the two
+together [@knuth1984]. This project uses a variant in which computing and
+writing are separate steps, joined by files that the computation writes and
+the document reads [@gentleman2007].
+
+<!-- Citations: [@key] with a key from references.bib. -->
+
+## Methods
+
+Temperature was recorded once a day at each site. For site $s$ with $n_s$
+readings $T_{s,1}, \dots, T_{s,n_s}$, the mean temperature is
+
+$$
+\bar{T}_s = \frac{1}{n_s} \sum_{i=1}^{n_s} T_{s,i}.
+$$ {#eq-mean}
+
+<!-- Equations: a label after the closing $$, cited as @eq-mean. -->
+
+## Results
+
+The data cover {{< var analysis.n_days >}} days at {{< var analysis.n_sites >}}
+sites, {{< var analysis.n_records >}} readings in all, with an overall mean of
+{{< var analysis.mean_overall >}} °C. @tbl-summary gives each site's mean
+(@eq-mean), from {{< var analysis.coldest_mean >}} °C at
+{{< var analysis.coldest_site >}} to {{< var analysis.warmest_mean >}} °C at
+{{< var analysis.warmest_site >}}. @fig-timeseries shows the daily values.
+
+<!--
+Tables: the notebook writes each table as a small file; the include shortcode
+pastes it here. The label (tbl-summary) comes from the name the notebook gave
+the table, so cite it as @tbl-summary.
+-->
+
+{{< include generated/analysis/tables/tbl_summary.qmd >}}
+
+<!--
+Figures: the path has no extension. Quarto adds .svg for PDF and HTML and
+.png for Word (default-image-extension in _quarto.yml).
+-->
+
+![Daily temperature at each site, {{< var analysis.period_start >}} to
+{{< var analysis.period_end >}}.](generated/analysis/figures/fig_timeseries){#fig-timeseries}
+
+## Discussion
+
+Every site grew warmer from January to March; the supplementary material gives
+the monthly means. To change any result in this document, change the analysis
+and run `uv run doc-compute`: the text follows.
+
+## References
+
+::: {#refs}
+:::

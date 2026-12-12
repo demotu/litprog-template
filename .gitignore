@@ -1,0 +1,26 @@
+# Python environment and caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# marimo
+__marimo__/
+
+# Quarto output (the rendered PDF, Word and HTML files are rebuilt from the
+# sources; document/generated/ and document/_variables.yml ARE committed)
+document/_build/
+.quarto/
+*_files/
+**/*.quarto_ipynb
+
+# Generated data (inputs in data/raw are committed)
+data/processed/*
+!data/processed/.gitkeep
+
+# Editors and operating systems
+.DS_Store
+Thumbs.db
+.idea/

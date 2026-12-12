@@ -1,0 +1,128 @@
+import pandas as pd
+import pytest
+from matplotlib.figure import Figure
+
+from my_project.literate import Table, export, read_variables, variables_path
+from my_project.settings import load_settings
+
+
+@pytest.fixture
+def s(project):
+    return load_settings(project)
+
+
+@pytest.fixture
+def one(s):
+    return s.notebooks[0]
+
+
+@pytest.fixture
+def df():
+    return pd.DataFrame({"site": ["a", "b"], "mean": [1.0, 2.0]})
+
+
+@pytest.fixture
+def fig():
+    figure = Figure()
+    figure.add_subplot().plot([1, 2])
+    return figure
+
+
+def test_export_writes_group_and_files(s, one, df, fig):
+    out = export(
+        one,
+        {"n": "3", "stats": {"mean": "9.6"}},
+        tables={"summary": Table(df, "Cap.")},
+        figures={"plot": fig},
+        settings=s,
+    )
+    v = read_variables(variables_path(s))
+    assert v["one"]["n"] == "3" and v["one"]["stats"]["mean"] == "9.6"
+    assert v["one"]["provenance"]["notebook"] == "notebooks/one.py"
+    assert out == s.document_dir / "generated" / "one"
+    assert (out / "tables/tbl_summary.qmd").exists()
+    assert all((out / f"figures/fig_plot.{e}").exists() for e in ("svg", "pdf", "png"))
+
+
+def test_export_keeps_other_groups(s, one):
+    export(one, {"n": "1"}, settings=s)
+    export(s.notebooks[1], {"m": "2"}, settings=s)
+    export(one, {"n": "5"}, settings=s)
+    v = read_variables(variables_path(s))
+    assert list(v) == ["one", "two"]
+    assert v["two"]["m"] == "2" and v["one"]["n"] == "5"
+
+
+def test_export_clears_own_folder_only(s, one, df):
+    export(one, {}, tables={"old": Table(df, "Old.")}, settings=s)
+    export(s.notebooks[1], {}, tables={"keep": Table(df, "Keep.")}, settings=s)
+    export(one, {}, tables={"new": Table(df, "New.")}, settings=s)
+    gen = s.document_dir / "generated"
+    assert not (gen / "one/tables/tbl_old.qmd").exists()
+    assert (gen / "one/tables/tbl_new.qmd").exists()
+    assert (gen / "two/tables/tbl_keep.qmd").exists()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"Bad-Key": "x"}, {"x": 1.5}, {"x": True}, {"provenance": "x"}, {"g": {"Y": "1"}}],
+)
+def test_export_validates(s, one, bad):
+    with pytest.raises((ValueError, TypeError)):
+        export(one, bad, settings=s)
+    assert not variables_path(s).exists()
+
+
+def test_export_from_other_cwd(project, one, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    export(one, {"n": "1"})
+    assert variables_path(load_settings(project)).exists()
+
+
+def test_corrupt_variables_file_raises_clear_error(s, one):
+    variables_path(s).parent.mkdir(exist_ok=True)
+    variables_path(s).write_text("- just\n- a list\n")
+    with pytest.raises(ValueError, match="doc-compute"):
+        export(one, {"n": "1"}, settings=s)
+
+
+def test_unicode_values_round_trip(s, one):
+    export(one, {"city": "São Paulo"}, settings=s)
+    assert read_variables(variables_path(s))["one"]["city"] == "São Paulo"
+    assert "São Paulo" in variables_path(s).read_text(encoding="utf-8")
+
+
+def test_export_records_inputs_relative_to_root(s, one):
+    export(one, {}, inputs=["data/raw/x.csv"], settings=s)
+    prov = read_variables(variables_path(s))["one"]["provenance"]
+    assert list(prov["inputs"]) == ["data/raw/x.csv"]
+
+
+def test_malformed_group_stops_export_clearly(s, one):
+    export(one, {"n": "1"}, settings=s)
+    path = variables_path(s)
+    path.write_text(path.read_text() + "zzz_old: 1\n")
+    with pytest.raises(ValueError, match="doc-compute"):
+        export(one, {"n": "2"}, settings=s)
+
+
+def test_input_outside_the_project(s, one, tmp_path):
+    outside = tmp_path / "ext" / "data.csv"
+    outside.parent.mkdir()
+    outside.write_text("a\n1\n")
+    export(one, {}, inputs=[outside], settings=s)
+    prov = read_variables(variables_path(s))["one"]["provenance"]
+    assert list(prov["inputs"]) == [outside.resolve().as_posix()]
+
+
+def test_input_through_a_symlinked_folder(s, one, tmp_path):
+    target = tmp_path / "shared"
+    target.mkdir()
+    (target / "data.csv").write_text("a\n1\n")
+    try:
+        (s.root / "data" / "linked").symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("cannot create symlinks here")
+    export(one, {}, inputs=["data/linked/data.csv"], settings=s)
+    prov = read_variables(variables_path(s))["one"]["provenance"]
+    assert list(prov["inputs"]) == ["data/linked/data.csv"]

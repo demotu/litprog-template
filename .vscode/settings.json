@@ -1,0 +1,47 @@
+{
+  // Python: the interpreter is the project's .venv, created by `uv sync`.
+  "python.terminal.activateEnvironment": true,
+  "python.testing.pytestEnabled": true,
+  "python.testing.unittestEnabled": false,
+  "python.testing.pytestArgs": ["tests"],
+  "[python]": {
+    "editor.defaultFormatter": "charliermarsh.ruff",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.fixAll.ruff": "explicit",
+      "source.organizeImports.ruff": "explicit"
+    }
+  },
+
+  // Quarto: use the Quarto installed in .venv by `uv sync`, so everyone
+  // renders with the same version.
+  "quarto.usePipQuarto": true,
+
+  // Files written by the notebooks open read-only: change the notebook and
+  // run `uv run doc-compute` instead of editing them.
+  "files.readonlyInclude": {
+    "document/generated/**": true,
+    "document/_variables.yml": true
+  },
+
+  // Prose: wrap long lines; keep trailing spaces (Markdown line breaks).
+  "[markdown]": {
+    "editor.wordWrap": "on",
+    "files.trimTrailingWhitespace": false
+  },
+  "[quarto]": {
+    "editor.wordWrap": "on",
+    "files.trimTrailingWhitespace": false
+  },
+
+  // Same file endings on macOS, Linux and Windows.
+  "files.eol": "\n",
+  "files.insertFinalNewline": true,
+  "files.trimTrailingWhitespace": true,
+
+  "files.exclude": {
+    "**/__pycache__": true,
+    "**/.pytest_cache": true,
+    "**/.ruff_cache": true
+  }
+}

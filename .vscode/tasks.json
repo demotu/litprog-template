@@ -1,0 +1,54 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Compute: all notebooks",
+      "type": "shell",
+      "command": "uv run doc-compute",
+      "problemMatcher": []
+    },
+    {
+      "label": "Compute: outdated notebooks",
+      "type": "shell",
+      "command": "uv run doc-compute --outdated",
+      "problemMatcher": []
+    },
+    {
+      "label": "Render document",
+      "type": "shell",
+      "command": "uv run quarto render document",
+      "problemMatcher": []
+    },
+    {
+      "label": "Check document",
+      "type": "shell",
+      "command": "uv run doc-check",
+      "problemMatcher": []
+    },
+    {
+      "label": "All: compute, render, check",
+      "dependsOn": [
+        "Compute: all notebooks",
+        "Render document",
+        "Check document"
+      ],
+      "dependsOrder": "sequence",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Edit notebooks in marimo",
+      "type": "shell",
+      "command": "uv run marimo edit notebooks",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Run tests",
+      "type": "shell",
+      "command": "uv run pytest",
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": []
+    }
+  ]
+}

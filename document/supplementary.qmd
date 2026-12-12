@@ -1,0 +1,28 @@
+---
+title: "Supplementary material"
+author: "Your Name"
+date: today
+---
+
+<!--
+This document uses values from two notebooks: its own (supplementary) and the
+main one (analysis). Each notebook owns one group in _variables.yml.
+-->
+
+## Monthly means
+
+@tbl-monthly gives the mean temperature at each of the
+{{< var analysis.n_sites >}} sites in each of the
+{{< var supplementary.n_months >}} months. The highest monthly mean,
+{{< var supplementary.max_month_mean >}} °C, was at
+{{< var supplementary.max_month_site >}} in
+{{< var supplementary.max_month_name >}}.
+
+{{< include generated/supplementary/tables/tbl_monthly.qmd >}}
+
+## Distribution
+
+@fig-distribution shows the spread of the daily values at each site over the
+whole period of {{< var analysis.n_days >}} days.
+
+![Daily temperature at each site.](generated/supplementary/figures/fig_distribution){#fig-distribution}

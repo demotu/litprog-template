@@ -1,0 +1,51 @@
+[project]
+name = "my-project"
+version = "0.1.0"
+description = "Literate-programming project: marimo notebooks compute results, Quarto typesets the document."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "pandas>=3.1.2",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+doc-compute = "my_project.compute:main"
+doc-check = "my_project.check:main"
+
+[build-system]
+requires = ["uv_build>=0.13.14,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 88
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, import sorting, pyupgrade, bugbear
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# marimo displays the last expression of a cell, so bare expressions are intended.
+"notebooks/*.py" = ["B018"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "marimo>=0.26.1",
+    "pytest>=9.2.0",
+    "quarto-cli>=1.11.9",
+    "ruff>=0.17.7",
+]
+
+[tool.doc-check]
+document = "document"
+notebooks = ["notebooks/analysis.py", "notebooks/supplementary.py"]
+package = "src/my_project"
+# Optional limits, reported as warnings by `uv run doc-check`:
+# max-words = 3000          # words in the main document
+# max-abstract-words = 150
+# max-display-items = 6     # figures plus tables in the main document

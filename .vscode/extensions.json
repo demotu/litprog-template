@@ -1,0 +1,9 @@
+{
+  // VS Code offers to install these when the project is opened.
+  "recommendations": [
+    "ms-python.python",          // Python, Pylance, debugger, test explorer
+    "charliermarsh.ruff",        // linting and formatting
+    "quarto.quarto",             // .qmd editing, visual editor, preview
+    "tamasfe.even-better-toml"   // pyproject.toml editing
+  ]
+}

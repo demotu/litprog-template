@@ -1,0 +1,45 @@
+# Runs the project's checks on macOS, Ubuntu and Windows on every push and
+# pull request, so a change that works on one system is known to work on all.
+name: checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install (fails if uv.lock is out of date)
+        run: uv sync --locked
+      - name: Lint
+        run: uv run ruff check
+      - name: Formatting
+        run: uv run ruff format --check
+      - name: Tests
+        run: uv run pytest
+      - name: Notebooks
+        run: uv run marimo check notebooks
+      # The next two steps rerun every notebook and check that the committed
+      # numbers and tables match. Projects whose data is not in the repository
+      # (private or too large) delete these two steps.
+      - name: Compute
+        run: uv run doc-compute
+      # Values and tables must match exactly. Figures may differ slightly
+      # between systems, so only missing or extra figure files fail.
+      # (--intent-to-add makes new, uncommitted outputs show up in the diff.)
+      - name: Outputs match the committed ones
+        run: |
+          git add --intent-to-add -- document/generated
+          git diff --exit-code HEAD -- document/_variables.yml "document/generated/*/tables/*"
+          git diff --exit-code --diff-filter=AD HEAD -- "document/generated/*/figures/*"
+      - name: Render
+        run: uv run quarto render document
+      - name: Check document
+        run: uv run doc-check
