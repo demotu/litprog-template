@@ -49,11 +49,7 @@ def select_notebooks(
         raise FileNotFoundError(f"Listed notebook(s) not found: {', '.join(missing)}")
     if outdated_only:
         variables = read_variables(variables_path(settings))
-        selected = [
-            nb
-            for nb in selected
-            if stale_reasons(nb, settings, variables, include_inputs=False)
-        ]
+        selected = [nb for nb in selected if stale_reasons(nb, settings, variables)]
     return selected
 
 

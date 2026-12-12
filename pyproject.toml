@@ -3,8 +3,6 @@ name = "my-project"
 version = "0.1.0"
 description = "Literate-programming project: marimo notebooks compute results, Quarto typesets the document."
 readme = "README.md"
-license = "MIT"
-license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "filelock>=4.5.2",

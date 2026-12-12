@@ -15,7 +15,7 @@ analysis:
   provenance:
     notebook: notebooks/analysis.py
     notebook_sha256: 6190513da9170e2e
-    code_sha256: c3ab6456c04620b8
+    code_sha256: e63a37c8f6ad0907
     dependencies_sha256: e5925d7e11bbfc44
     inputs:
       data/raw/measurements.csv: 06bc052673208d68
@@ -27,7 +27,7 @@ supplementary:
   provenance:
     notebook: notebooks/supplementary.py
     notebook_sha256: 1da14714d6d645f3
-    code_sha256: c3ab6456c04620b8
+    code_sha256: e63a37c8f6ad0907
     dependencies_sha256: e5925d7e11bbfc44
     inputs:
       data/raw/measurements.csv: 06bc052673208d68

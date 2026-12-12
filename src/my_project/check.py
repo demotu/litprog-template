@@ -456,7 +456,7 @@ def _check_freshness(
         if not notebook.is_file():
             findings.append(Finding("error", f"{rel} is listed but does not exist."))
             continue
-        reasons = stale_reasons(notebook, settings, variables, include_inputs=False)
+        reasons = stale_reasons(notebook, settings, variables)
         if reasons == ["missing"]:
             findings.append(
                 Finding(
@@ -881,7 +881,7 @@ def pre_render(root: Path | None = None) -> int:
             if not notebook.is_file():
                 not_found.append(name)
                 continue
-            reasons = stale_reasons(notebook, settings, variables, include_inputs=False)
+            reasons = stale_reasons(notebook, settings, variables)
             if reasons == ["missing"]:
                 missing.append(name)
             elif reasons:

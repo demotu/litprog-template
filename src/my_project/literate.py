@@ -169,32 +169,24 @@ def provenance(
 
 
 def stale_reasons(
-    notebook: Path,
-    settings: Settings,
-    variables: Mapping[str, Any],
-    *,
-    include_inputs: bool = True,
+    notebook: Path, settings: Settings, variables: Mapping[str, Any]
 ) -> list[str]:
-    """Why a notebook's outputs are outdated; an empty list means up to date."""
+    """Why a notebook's outputs are outdated; an empty list means up to date.
+
+    Only the notebook, the package code and the library versions count. Input
+    data is checked by doc-check alone (a warning, or an error with --strict),
+    so previews and `doc-compute --outdated` stay fast.
+    """
     group = variables.get(notebook_name(notebook))
     recorded = group.get("provenance") if isinstance(group, Mapping) else None
     if not isinstance(recorded, Mapping):
         return ["missing"]
     current = provenance(notebook, settings)
-    reasons = [
+    return [
         part
         for part in ("notebook", "code", "dependencies")
         if recorded.get(f"{part}_sha256") != current[f"{part}_sha256"]
     ]
-    if include_inputs:
-        recorded_inputs = recorded.get("inputs", {})
-        if isinstance(recorded_inputs, Mapping) and any(
-            (settings.root / rel).is_file()
-            and file_hash(settings.root / rel) != recorded_hash
-            for rel, recorded_hash in recorded_inputs.items()
-        ):
-            reasons.append("inputs")
-    return reasons
 
 
 # --- Numbers, tables and figures -------------------------------------------

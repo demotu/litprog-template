@@ -97,6 +97,12 @@ Quarto 1.11 or later, whichever copy you use.
    uv run --no-project python scripts/rename_project.py your-project-name
    ```
 
+   The script also deletes the template's `LICENSE`, so your project starts
+   without a license and you choose your own
+   ([choosealicense.com](https://choosealicense.com) helps; papers and theses
+   often use one license for the code and another, such as CC BY 4.0, for the
+   text).
+
 3. Install everything, then recompute the outputs (the rename changed the code
    they record):
 
@@ -435,3 +441,9 @@ The workflow generalizes
 - Gentleman, R., and Temple Lang, D. (2007). Statistical analyses and
   reproducible research. *Journal of Computational and Graphical Statistics*,
   16(1), 1–23. <https://doi.org/10.1198/106186007X178663>
+
+## License
+
+The template itself is under [MIT No Attribution](LICENSE): copy, change and
+relicense it freely, with no notice to keep. Projects made from it start
+without a license (see [Start a new project](#start-a-new-project)).

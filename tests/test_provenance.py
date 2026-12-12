@@ -116,14 +116,14 @@ def test_dependencies_hash_normalizes_project_name(project):
     assert dependencies_hash(lock, "Demo_App") == dependencies_hash(lock, "demo-app")
 
 
-def test_stale_reasons_detects_changed_local_input_only(project):
+def test_stale_reasons_ignores_input_data(project):
+    """Changed data is doc-check's warning, not a reason to rerun --outdated."""
     s = load_settings(project)
     nb = s.notebooks[0]
     data = project / "data/raw/x.csv"
     variables = {"one": {"provenance": provenance(nb, s, inputs=[data])}}
     assert stale_reasons(nb, s, variables) == []
     data.write_text("changed\n")
-    assert stale_reasons(nb, s, variables) == ["inputs"]
-    assert stale_reasons(nb, s, variables, include_inputs=False) == []
+    assert stale_reasons(nb, s, variables) == []
     data.unlink()
     assert stale_reasons(nb, s, variables) == []

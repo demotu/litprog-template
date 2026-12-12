@@ -9,6 +9,10 @@ Every setting has a default, so the table is optional:
     max-words = 3000
     max-abstract-words = 150
     max-display-items = 6
+
+`document` is the Quarto project folder, `notebooks` lists the notebooks that
+publish results, and `package` is the code whose changes outdate them. The
+max-* limits are optional and only produce warnings.
 """
 
 import re
