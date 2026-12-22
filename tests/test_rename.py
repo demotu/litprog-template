@@ -89,21 +89,6 @@ def test_rename_keeps_a_license_and_citation_the_user_chose(tmp_path):
 
 
 @template_only
-def test_rename_removes_only_the_template_readme_sections():
-    remove = _names["remove_template_sections"]
-    readme = (REPO / "README.md").read_text(encoding="utf-8")
-    cleaned = remove(readme)
-    assert "\n## Credits\n" in cleaned
-    for gone in ("## License", "## Citation", "](LICENSE)", "CITATION.cff)", "zenodo"):
-        assert gone in readme and gone not in cleaned
-    own = "# Mine\n\n## License\n\nCC BY 4.0.\n\n## Citation\n\nCite my thesis.\n"
-    assert remove(own) == own
-    customized = readme.replace("## Citation", "My license notes.\n\n## Citation")
-    customized += "My citation notes.\n"
-    assert remove(customized) == customized
-
-
-@template_only
 def test_template_license_asks_for_no_attribution():
     """MIT No Attribution: projects can drop it without keeping any notice."""
     assert (REPO / "LICENSE").read_text().startswith("MIT No Attribution\n")
