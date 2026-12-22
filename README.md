@@ -11,10 +11,8 @@ or an AI assistant.
 ## Why computing and writing are separate
 
 Literate programming keeps an analysis and its description together
-(Knuth, 1984). This template follows the variant in which the two are separate
-steps joined by files (Gentleman and Temple Lang, 2007), as in the
-[ihds_balance_paper](https://github.com/BMClab/ihds_balance_paper) repository
-it generalizes:
+(Knuth, 1984). This template follows a variant in which the two are separate
+steps joined by files (Gentleman and Temple Lang, 2007), it generalizes:
 
 - Writing, proofreading and rendering need only Quarto and the committed
   outputs, not the data or a working analysis. Co-authors can edit the text
@@ -456,10 +454,7 @@ to run. AI assistants can use the entire workflow from a terminal.
   figures it verifies the committed bytes against their manifests, then checks
   filenames across platforms because regenerated figure bytes can differ.
 
-## Credits
-
-The workflow generalizes
-[BMClab/ihds_balance_paper](https://github.com/BMClab/ihds_balance_paper).
+## References
 
 - Knuth, D. E. (1984). Literate programming. *The Computer Journal*, 27(2),
   97–111. <https://doi.org/10.1093/comjnl/27.2.97>
