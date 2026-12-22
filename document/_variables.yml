@@ -5,29 +5,29 @@ analysis:
   n_sites: '3'
   n_days: '90'
   n_records: '270'
-  period_start: 1 January 2026
-  period_end: 31 March 2026
+  period_start: '1 January 2026'
+  period_end: '31 March 2026'
   mean_overall: '10.4'
-  warmest_site: coast
+  warmest_site: 'coast'
   warmest_mean: '12.6'
-  coldest_site: north
+  coldest_site: 'north'
   coldest_mean: '7.6'
   provenance:
     notebook: notebooks/analysis.py
     notebook_sha256: 6190513da9170e2e
-    code_sha256: e63a37c8f6ad0907
+    code_sha256: 934feeab77257c74
     dependencies_sha256: e5925d7e11bbfc44
     inputs:
       data/raw/measurements.csv: 06bc052673208d68
 supplementary:
   n_months: '3'
-  max_month_site: coast
-  max_month_name: March
+  max_month_site: 'coast'
+  max_month_name: 'March'
   max_month_mean: '15.9'
   provenance:
     notebook: notebooks/supplementary.py
     notebook_sha256: 1da14714d6d645f3
-    code_sha256: e63a37c8f6ad0907
+    code_sha256: 934feeab77257c74
     dependencies_sha256: e5925d7e11bbfc44
     inputs:
       data/raw/measurements.csv: 06bc052673208d68

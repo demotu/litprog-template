@@ -10,13 +10,16 @@ the run at the first failure. Configure the list in pyproject.toml under
 """
 
 import argparse
+import os
 import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from my_project.literate import (
+    altered_outputs,
     read_variables,
+    staged_run,
     stale_reasons,
     variables_path,
 )
@@ -49,7 +52,12 @@ def select_notebooks(
         raise FileNotFoundError(f"Listed notebook(s) not found: {', '.join(missing)}")
     if outdated_only:
         variables = read_variables(variables_path(settings))
-        selected = [nb for nb in selected if stale_reasons(nb, settings, variables)]
+        selected = [
+            nb
+            for nb in selected
+            if stale_reasons(nb, settings, variables)
+            or altered_outputs(notebook_name(nb), settings, variables)
+        ]
     return selected
 
 
@@ -57,12 +65,17 @@ def run_notebooks(settings: Settings, notebooks: Sequence[Path]) -> None:
     for notebook in notebooks:
         relative = notebook.relative_to(settings.root).as_posix()
         print(f"==> Running {relative}", flush=True)
-        result = subprocess.run([sys.executable, str(notebook)], cwd=settings.root)
-        if result.returncode != 0:
-            raise ComputeError(
-                f"{relative} failed (exit code {result.returncode}); "
-                "fix it and run doc-compute again."
+        with staged_run(notebook, settings) as env:
+            result = subprocess.run(
+                [sys.executable, str(notebook)],
+                cwd=settings.root,
+                env={**os.environ, **env},
             )
+            if result.returncode != 0:
+                raise ComputeError(
+                    f"{relative} failed (exit code {result.returncode}); "
+                    "fix it and run doc-compute again."
+                )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -88,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         run_notebooks(settings, notebooks)
-    except ComputeError as error:
+    except (ComputeError, ValueError, OSError) as error:
         print(f"doc-compute: {error}", file=sys.stderr)
         return 1
     return 0

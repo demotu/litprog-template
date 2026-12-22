@@ -88,3 +88,73 @@ def test_nested_include_matches_quarto(project):
     ):
         assert "MainDirectoryMarker" in text
         assert "WrongDirectoryMarker" not in text
+
+
+def test_render_exact_variables_and_literal_table(project):
+    """Exercise Quarto's parsers, including cell boundaries and large integers."""
+    import re
+    import xml.etree.ElementTree as ET
+    from html import unescape
+    from zipfile import ZipFile
+
+    import pandas as pd
+    from conftest import publish
+
+    from my_project.literate import Table
+    from my_project.settings import load_settings
+
+    s = load_settings(project)
+    number = 2**53 + 1
+    data = pd.DataFrame(
+        {
+            "<Status>": ["<LOD>", r"A\|B", "A*B*C"],
+            "Extra": ["one", "two", "three"],
+        }
+    )
+    publish(
+        s.notebooks[0],
+        {"big": number, "nested": {"small": -number}},
+        settings=s,
+        tables={"values": Table(data, "Literal text.")},
+    )
+    doc = s.document_dir
+    write(
+        doc,
+        "_quarto.yml",
+        "project:\n  render: [index.qmd]\n"
+        "format:\n  html: default\n  docx: default\n  typst: default\n",
+    )
+    write(
+        doc,
+        "index.qmd",
+        "{{< var one.big >}} and {{< var one.nested.small >}}\n\n"
+        "{{< include generated/one/tables/tbl_values.qmd >}}\n",
+    )
+    subprocess.run([QUARTO, "render", "."], cwd=doc, check=True, timeout=120)
+    html = (doc / "index.html").read_text(encoding="utf-8")
+    with ZipFile(doc / "index.docx") as z:
+        xml = ET.fromstring(z.read("word/document.xml"))
+    rows = [list(data.columns), *data.values.tolist()]
+    html_rows = [
+        [
+            unescape(re.sub("<[^>]+>", "", cell)).strip()
+            for cell in re.findall(r"<t[dh]\b[^>]*>(.*?)</t[dh]>", row, re.S)
+        ]
+        for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", html, re.S)
+    ]
+    assert html_rows == rows
+    word_rows = [
+        ["".join(cell.itertext()).strip() for cell in row.findall("{*}tc")]
+        for row in xml.findall(".//{*}tr")
+    ]
+    assert [r for r in word_rows if len(r) == 2] == rows
+    texts = [html, "".join(xml.itertext())]
+    if pdftotext := shutil.which("pdftotext"):
+        pdf = subprocess.check_output(
+            [pdftotext, "-layout", "index.pdf", "-"], cwd=doc, encoding="utf-8"
+        )
+        texts.append(pdf.replace("−", "-"))
+        for row in rows:
+            assert " ".join(row) in " ".join(pdf.split())
+    for text in texts:
+        assert f"{number} and {-number}" in text

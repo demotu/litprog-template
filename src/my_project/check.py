@@ -23,6 +23,9 @@ import yaml
 from markdown_it import MarkdownIt
 
 from my_project.literate import (
+    INTERACTIVE,
+    MANIFEST_NAME,
+    altered_outputs,
     file_hash,
     read_variables,
     stale_reasons,
@@ -69,8 +72,12 @@ CROSSREF_PREFIXES = tuple(
     for kind in "fig tbl eq sec lst thm lem cor prp cnj def exm exr sol rem "
     "nte tip wrn imp cau".split()
 )
-CHECKED_CROSSREF_PREFIXES = ("fig-", "tbl-", "eq-")
-ATTRIBUTE_BLOCK_RE = re.compile(r"\{([^{}\n]*)\}")
+CHECKED_CROSSREF_PREFIXES = ("fig-", "tbl-", "eq-", "sec-")
+# {#id .class key="value"}: may wrap over lines (but not across a blank line),
+# and quoted values may contain braces.
+ATTRIBUTE_BLOCK_RE = re.compile(
+    r"""\{((?:"[^"]*"|'[^']*'|[^{}"'\n]|\n(?![ \t]*\n))*)\}"""
+)
 QUOTED_RE = re.compile(r""""[^"]*"|'[^']*'""")
 ID_RE = re.compile(r"(?:^|\s)#([A-Za-z][\w:.-]*)")
 MARKDOWN = MarkdownIt()
@@ -210,7 +217,7 @@ def find_citation_keys(text: str) -> set[str]:
 
 
 def find_crossref_keys(text: str) -> set[str]:
-    """Figure, table and equation cross-references (@fig-*, @tbl-*, @eq-*)."""
+    """Figure, table, equation and section cross-references (@fig-*, @sec-*...)."""
     return {k for k in _all_at_keys(text) if k.startswith(CHECKED_CROSSREF_PREFIXES)}
 
 
@@ -221,7 +228,9 @@ def find_labels(text: str) -> list[str]:
     such as {style="color: #c0392b"}.
     """
     labels = []
-    for block in ATTRIBUTE_BLOCK_RE.findall(_strip_non_prose(text)):
+    # Shortcodes have braces and quotes of their own, e.g. in fig-alt="...".
+    prose = SHORTCODE_RE.sub(" ", _strip_non_prose(text))
+    for block in ATTRIBUTE_BLOCK_RE.findall(prose):
         labels += ID_RE.findall(QUOTED_RE.sub(" ", block))
     return labels
 
@@ -360,6 +369,12 @@ def documents(settings: Settings) -> list[Path]:
                     if p not in matches
                     and not any(p.is_relative_to(d) for d in excluded_dirs)
                 ]
+            elif (doc / item).is_dir():
+                found += [
+                    p
+                    for p in _default_documents(doc)
+                    if p.is_relative_to(doc / item) and p not in found
+                ]
             elif any(ch in item for ch in "*?["):
                 found += sorted(p for p in doc.glob(item) if p not in found)
             elif (doc / item) not in found:
@@ -442,6 +457,42 @@ def _rel(path: Path, settings: Settings) -> str:
         return str(path)
 
 
+def _check_outputs(
+    name: str, settings: Settings, variables: Mapping[str, Any]
+) -> list[Finding]:
+    """Errors for outputs that differ from what the notebook published."""
+    altered = altered_outputs(name, settings, variables)
+    if not altered:
+        return []
+    folder = _rel(settings.document_dir / "generated" / name, settings)
+    if altered == [MANIFEST_NAME]:
+        problem = f"{folder}/{MANIFEST_NAME} is missing or not valid"
+    else:
+        what = [
+            f"{name} values or provenance in {_rel(variables_path(settings), settings)}"
+            if item == "group"
+            else f"{folder}/{item}"
+            for item in altered
+        ]
+        problem = (
+            f"outputs of {name} are not what the notebook published "
+            f"(edited, added or deleted: {', '.join(what)})"
+        )
+    return [Finding("error", f"{problem}; run: uv run doc-compute {name}")]
+
+
+def _unowned_outputs(settings: Settings) -> list[str]:
+    generated = settings.document_dir / "generated"
+    if not generated.is_dir():
+        return []
+    owners = {notebook_name(nb) for nb in settings.notebooks}
+    return sorted(
+        _rel(path, settings)
+        for path in generated.iterdir()
+        if path.is_dir() and not path.name.startswith(".") and path.name not in owners
+    )
+
+
 def _check_freshness(
     settings: Settings, variables: Mapping[str, Any], allow_stale: bool, strict: bool
 ) -> list[Finding]:
@@ -464,6 +515,14 @@ def _check_freshness(
                     f"{rel} has no outputs yet; run: uv run doc-compute {name}",
                 )
             )
+        elif reasons == [INTERACTIVE]:
+            findings.append(
+                Finding(
+                    "warning" if allow_stale else "error",
+                    f"outputs of {name} come from an interactive run, so they "
+                    f"cannot be verified; run: uv run doc-compute {name}",
+                )
+            )
         elif reasons:
             changed = ", ".join(
                 {"notebook": "the notebook", "code": f"the code in {pkg_rel}/"}.get(
@@ -478,6 +537,8 @@ def _check_freshness(
                     f"run: uv run doc-compute {name}",
                 )
             )
+        if reasons != ["missing"]:
+            findings += _check_outputs(name, settings, variables)
     for group in variables:
         if group not in names:
             gen_rel = _rel(settings.document_dir / "generated" / group, settings)
@@ -489,6 +550,14 @@ def _check_freshness(
                     f"{vars_rel} and {gen_rel}, then run: uv run doc-compute",
                 )
             )
+    for orphan in _unowned_outputs(settings):
+        findings.append(
+            Finding(
+                "error",
+                f"{orphan} has no listed notebook. Restore its notebook or remove "
+                "obsolete references and outputs.",
+            )
+        )
     input_hashes: dict[Path, str] = {}
     for name, group in variables.items():
         inputs = group.get("provenance", {}).get("inputs", {})
@@ -710,7 +779,7 @@ def check_project(
                         f"bibliography {_rel(bib, settings)} is not valid: {error}",
                     )
                 )
-        prose = _prose_for_citations(meta, body)
+        prose = _substitute_vars(_prose_for_citations(meta, body), variables)
         label_scope = book_label_set if is_book else set(labels)
         custom = set()
         for source in (config, meta):
@@ -875,7 +944,9 @@ def pre_render(root: Path | None = None) -> int:
     try:
         settings = load_settings(root or find_root())
         variables = read_variables(variables_path(settings))
+        orphans = _unowned_outputs(settings)
         outdated, missing, not_found = [], [], []
+        interactive, altered = [], []
         for notebook in settings.notebooks:
             name = notebook_name(notebook)
             if not notebook.is_file():
@@ -884,8 +955,13 @@ def pre_render(root: Path | None = None) -> int:
             reasons = stale_reasons(notebook, settings, variables)
             if reasons == ["missing"]:
                 missing.append(name)
+                continue
+            if reasons == [INTERACTIVE]:
+                interactive.append(name)
             elif reasons:
                 outdated.append(name)
+            if altered_outputs(name, settings, variables):
+                altered.append(name)
     except Exception as error:  # never break a render
         print(f"Note: freshness check skipped ({error})")
         return 0
@@ -894,12 +970,18 @@ def pre_render(root: Path | None = None) -> int:
         parts.append(f"outputs of {', '.join(outdated)} are older than the analysis")
     if missing:
         parts.append(f"outputs of {', '.join(missing)} are missing")
+    if interactive:
+        parts.append(f"outputs of {', '.join(interactive)} are from an interactive run")
+    if altered:
+        parts.append(f"outputs of {', '.join(altered)} were changed by hand")
     if not_found:
         parts.append(f"listed notebook(s) {', '.join(not_found)} do not exist")
+    if orphans:
+        parts.append(f"no listed notebook owns {', '.join(orphans)}")
     if parts:
         suffix = (
             "; run: uv run doc-compute --outdated"
-            if (outdated or missing)
+            if (outdated or missing or interactive or altered)
             else " (check [tool.doc-check] in pyproject.toml)"
         )
         print(f"Warning: {'; '.join(parts)}{suffix}")

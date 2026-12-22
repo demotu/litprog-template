@@ -23,11 +23,13 @@ link-citations: true
 # (Typst, no LaTeX needed) and HTML, PNG for Word.
 format:
   typst:
+    citeproc: true # use the same references block as Word and HTML
     default-image-extension: svg
   docx:
     reference-doc: reference.docx # fonts and styles for Word output
     default-image-extension: png
   html:
     embed-resources: true # one self-contained file
+    html-math-method: mathml # browser-native equations, including offline
     toc: true
     default-image-extension: svg

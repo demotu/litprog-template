@@ -17,7 +17,7 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Install (fails if uv.lock is out of date)
         run: uv sync --locked
@@ -29,6 +29,9 @@ jobs:
         run: uv run pytest
       - name: Notebooks
         run: uv run marimo check notebooks
+      # Check what readers receive before computation replaces any files.
+      - name: Verify committed outputs
+        run: uv run doc-check --strict
       # The next two steps rerun every notebook and check that the committed
       # numbers and tables match. Projects whose data is not in the repository
       # (private or too large) delete these two steps.

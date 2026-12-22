@@ -3,7 +3,7 @@ import dataclasses
 import pandas as pd
 import pytest
 import yaml
-from conftest import LOCK_TEXT, write
+from conftest import LOCK_TEXT, publish, write
 from matplotlib.figure import Figure
 
 from my_project.check import (
@@ -48,7 +48,7 @@ def build(project, inputs=()):
     fig = Figure()
     fig.add_subplot().plot([1, 2])
     df = pd.DataFrame({"site": ["a"], "mean": [1.0]})
-    export(
+    publish(
         s.notebooks[0],
         {"n": "3"},
         tables={"summary": Table(df, "Summary.")},
@@ -56,7 +56,7 @@ def build(project, inputs=()):
         inputs=inputs,
         settings=s,
     )
-    export(s.notebooks[1], {}, settings=s)
+    publish(s.notebooks[1], {}, settings=s)
     return s
 
 
@@ -86,6 +86,7 @@ def test_clean_project_passes(ok_project):
         ("{{< include generated/one/tables/tbl_gone.qmd >}}", "tbl_gone"),
         ("![x](generated/one/figures/fig_gone)", "fig_gone"),
         (": Again {#fig-plot}", "fig-plot"),
+        ("See @sec-gone.", "sec-gone"),
     ],
 )
 def test_errors_reported(ok_project, snippet, expected):
@@ -386,7 +387,7 @@ def test_hash_each_input_once_only_in_full_check(project, monkeypatch):
     from my_project import check, literate
 
     s = build(project, ["data/raw/x.csv"])
-    export(s.notebooks[1], {}, inputs=["data/raw/x.csv"], settings=s)
+    publish(s.notebooks[1], {}, inputs=["data/raw/x.csv"], settings=s)
     calls = []
     original = literate.file_hash
 
@@ -415,3 +416,109 @@ def test_legacy_output_encoding(ok_project, monkeypatch):
     assert main([]) == 1
     out.flush()
     assert b"1 error" in buf.getvalue()
+
+
+def test_edited_value_is_an_error(ok_project):
+    path = variables_path(ok_project)
+    path.write_text(path.read_text().replace("n: '3'", "n: '99'"))
+    for allow_stale in (False, True):
+        messages = errors(check_project(ok_project, allow_stale=allow_stale))
+        assert len(messages) == 1
+        assert "_variables.yml" in messages[0]
+        assert "uv run doc-compute one" in messages[0]
+
+
+def test_edited_added_and_deleted_files_are_errors(ok_project, capsys):
+    folder = ok_project.document_dir / "generated/one"
+    table = folder / "tables/tbl_summary.qmd"
+    table.write_text(table.read_text().replace("1.0", "5.5"))
+    (folder / "figures/fig_plot.pdf").unlink()
+    (folder / "tables/tbl_extra.qmd").write_text("mine\n")
+    (folder / "tables/.DS_Store").write_text("system file\n")
+    (message,) = errors(check_project(ok_project))
+    for name in ("tbl_summary.qmd", "fig_plot.pdf", "tbl_extra.qmd"):
+        assert name in message
+    assert ".DS_Store" not in message and "values" not in message
+    assert pre_render(ok_project.root) == 0
+    assert "outputs of one were changed by hand" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("text", [None, "[]", "{", '{"values": "x", "files": 3}'])
+def test_missing_or_invalid_manifest_is_an_error(ok_project, text):
+    manifest = ok_project.document_dir / "generated/one/hashes.json"
+    manifest.unlink()
+    if text is not None:
+        manifest.write_text(text)
+    assert any("hashes.json" in m for m in errors(check_project(ok_project)))
+
+
+def test_interactive_outputs_are_not_fresh(ok_project, capsys):
+    export(ok_project.notebooks[1], {"n": "1"}, settings=ok_project)
+    (message,) = errors(check_project(ok_project))
+    assert "interactive" in message and "uv run doc-compute two" in message
+    assert errors(check_project(ok_project, allow_stale=True)) == []
+    capsys.readouterr()
+    assert pre_render(ok_project.root) == 0
+    assert "interactive" in capsys.readouterr().out
+
+
+def test_figure_attributes_with_a_variable_or_wrapped(ok_project):
+    append(
+        ok_project,
+        "document/index.qmd",
+        "See @fig-alt, @fig-wrap and @sec-end.\n\n"
+        "![A](generated/one/figures/fig_plot)"
+        '{#fig-alt fig-alt="{{< var one.n >}} sites"}\n\n'
+        "![B](generated/one/figures/fig_plot){#fig-wrap\n"
+        'fig-alt="wrapped"}\n\n## End {#sec-end}',
+    )
+    assert check_project(ok_project) == []
+
+
+def test_mixed_outputs_rejected_and_selected(ok_project, tmp_path, capsys):
+    from my_project.compute import select_notebooks
+
+    s = ok_project
+    nb = s.notebooks[1]
+    old = s.document_dir / "generated/two"
+    old.rename(tmp_path / "old")
+    nb.write_text(nb.read_text() + "# change the table only\n")
+    publish(nb, {}, tables={"new": Table(pd.DataFrame({"x": [1]}), "New.")}, settings=s)
+    old.rename(tmp_path / "current")
+    (tmp_path / "old").rename(old)
+    assert any("provenance" in m for m in errors(check_project(s, strict=True)))
+    assert select_notebooks(s, outdated_only=True) == [nb]
+    pre_render(s.root)
+    assert "changed by hand" in capsys.readouterr().out
+
+
+def test_orphaned_outputs_and_hidden_backups(ok_project, capsys):
+    s = ok_project
+    write(s.document_dir, "generated/.one.bak/old.txt", "backup")
+    write(s.document_dir, "images/photo.png", "outside")
+    assert not check_project(s)
+    write(s.document_dir, "generated/old/tables/tbl_old.qmd", "obsolete")
+    append(s, "document/index.qmd", "{{< include generated/old/tables/tbl_old.qmd >}}")
+    assert any("generated/old" in m for m in errors(check_project(s)))
+    pre_render(s.root)
+    assert "generated/old" in capsys.readouterr().out
+
+
+def test_citations_in_variables(ok_project):
+    s = ok_project
+    publish(
+        s.notebooks[1],
+        {
+            "good": "See @fig-plot and [@knuth1984].",
+            "bad": "See @fig-missing and [@absent].",
+            "literal": r"\@fig-escaped",
+        },
+        settings=s,
+    )
+    append(s, "document/index.qmd", "{{< var two.good >}} {{< var two.literal >}}")
+    assert check_project(s) == []
+    append(s, "document/index.qmd", "{{< var two.bad >}}")
+    messages = errors(check_project(s))
+    assert len(messages) == 2
+    assert any("@fig-missing" in m for m in messages)
+    assert any("@absent" in m for m in messages)

@@ -6,13 +6,15 @@ tables and figures into the Quarto project, together with the hashes
 """
 
 import hashlib
+import json
 import math
 import os
 import re
 import shutil
 import tomllib
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from numbers import Integral
 from pathlib import Path
@@ -37,6 +39,10 @@ _NEWLINE_RE = re.compile(r"\r\n|\r|\n")
 
 # Modules whose changes cannot alter results, so they don't outdate outputs.
 NON_RESULT_MODULES = ("check.py", "compute.py")
+
+RUN_VARIABLE = "DOC_COMPUTE_RUN"  # environment variable set by doc-compute
+INTERACTIVE = "interactive"  # marks outputs exported outside doc-compute
+MANIFEST_NAME = "hashes.json"  # in generated/<notebook>/
 
 
 # --- Hashes and freshness --------------------------------------------------
@@ -150,6 +156,13 @@ def _relative(path: Path, root: Path) -> str:
     return resolved.as_posix()
 
 
+def _input_hashes(paths: Iterable[Path], root: Path) -> dict[str, str]:
+    return {
+        _relative(path, root): file_hash(path)
+        for path in sorted(paths, key=lambda p: _relative(p, root))
+    }
+
+
 def provenance(
     notebook: Path, settings: Settings, inputs: Iterable[Path] = ()
 ) -> dict[str, Any]:
@@ -161,10 +174,7 @@ def provenance(
         "dependencies_sha256": dependencies_hash(
             settings.root / "uv.lock", settings.project_name
         ),
-        "inputs": {
-            _relative(path, settings.root): file_hash(path)
-            for path in sorted(inputs, key=lambda p: _relative(p, settings.root))
-        },
+        "inputs": _input_hashes(inputs, settings.root),
     }
 
 
@@ -172,6 +182,9 @@ def stale_reasons(
     notebook: Path, settings: Settings, variables: Mapping[str, Any]
 ) -> list[str]:
     """Why a notebook's outputs are outdated; an empty list means up to date.
+
+    ["missing"] means no outputs yet, and ["interactive"] outputs exported
+    outside doc-compute, which cannot be verified.
 
     Only the notebook, the package code and the library versions count. Input
     data is checked by doc-check alone (a warning, or an error with --strict),
@@ -181,12 +194,68 @@ def stale_reasons(
     recorded = group.get("provenance") if isinstance(group, Mapping) else None
     if not isinstance(recorded, Mapping):
         return ["missing"]
+    if recorded.get("run") == INTERACTIVE:
+        return [INTERACTIVE]
     current = provenance(notebook, settings)
     return [
         part
         for part in ("notebook", "code", "dependencies")
         if recorded.get(f"{part}_sha256") != current[f"{part}_sha256"]
+        or (part == "notebook" and recorded.get("notebook") != current["notebook"])
     ]
+
+
+def _group_hash(group: Mapping[str, Any]) -> str:
+    """Bind the output directory to both the values and their provenance."""
+    return content_hash(json.dumps(group, sort_keys=True).encode())
+
+
+def _output_files(folder: Path) -> dict[str, Path]:
+    """Published files by relative path, without the manifest and hidden files."""
+    return {
+        path.relative_to(folder).as_posix(): path
+        for path in sorted(folder.rglob("*"))
+        if path.is_file()
+        and not path.name.startswith(".")
+        and path != folder / MANIFEST_NAME
+    }
+
+
+def _write_manifest(folder: Path, group: Mapping[str, Any]) -> None:
+    """Record the hashes of the published values and files.
+
+    Kept beside the files, not in _variables.yml: figure files differ slightly
+    between systems, and CI compares _variables.yml exactly.
+    """
+    manifest = {
+        "group": _group_hash(group),
+        "files": {rel: file_hash(p) for rel, p in _output_files(folder).items()},
+    }
+    (folder / MANIFEST_NAME).write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
+
+
+def altered_outputs(
+    name: str, settings: Settings, variables: Mapping[str, Any]
+) -> list[str]:
+    """Outputs of notebook `name` that are not what it published.
+
+    Returns "group" and the relative paths of files that were edited, added or
+    deleted; [MANIFEST_NAME] if the record itself is missing or unreadable.
+    """
+    folder = settings.document_dir / "generated" / name
+    try:
+        manifest = json.loads((folder / MANIFEST_NAME).read_text(encoding="utf-8"))
+        digest, files = manifest["group"], dict(manifest["files"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return [MANIFEST_NAME]
+    altered = [] if digest == _group_hash(variables.get(name, {})) else ["group"]
+    present = _output_files(folder)
+    for rel in sorted(files.keys() | present.keys()):
+        if rel not in present or files.get(rel) != file_hash(present[rel]):
+            altered.append(rel)
+    return altered
 
 
 # --- Numbers, tables and figures -------------------------------------------
@@ -240,7 +309,11 @@ class Table:
 
 
 def _clean_pipe_cell(text: str) -> str:
-    return _NEWLINE_RE.sub(" ", text).replace("|", "\\|")
+    # Decode punctuation as text *after* Markdown has parsed cell boundaries.
+    # In particular an existing backslash must never cancel the pipe escape.
+    text = _NEWLINE_RE.sub(" ", text)
+    text = re.sub(r"""[\\&<>`*_~^$@{}\[\]!"']""", lambda m: f"&#{ord(m[0])};", text)
+    return text.replace("|", "\\|")
 
 
 def table_markdown(table: Table, label: str) -> str:
@@ -255,6 +328,16 @@ def table_markdown(table: Table, label: str) -> str:
 
     df = table.data
     columns = [_clean_pipe_cell(str(c)) for c in df.columns]
+    # The index is not printed. Row numbers can go; labels must not vanish.
+    if (
+        df.index.name is not None
+        or not is_integer_dtype(df.index)
+        or not df.index.equals(pd.RangeIndex(len(df)))
+    ):
+        raise ValueError(
+            f"The table {label} has labels in its index, which would not be "
+            "printed; call reset_index() first (drop=True to discard them)."
+        )
     formats = {}
     for col in df.columns:
         series = df[col]
@@ -338,6 +421,32 @@ VARIABLES_HEADER = (
 )
 
 
+class _Quoted(str):
+    """Text always written in quotes.
+
+    Quarto reads YAML 1.2, where unquoted text such as 1e-05 is a number and
+    would print as 1.0e-5. PyYAML follows YAML 1.1 and leaves it unquoted.
+    """
+
+
+class _Dumper(yaml.SafeDumper):
+    pass
+
+
+_Dumper.add_representer(
+    _Quoted,
+    lambda dumper, text: dumper.represent_scalar(
+        "tag:yaml.org,2002:str", str(text), style="'"
+    ),
+)
+
+
+def _quoted(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {k: v if k == "provenance" else _quoted(v) for k, v in value.items()}
+    return _Quoted(value) if isinstance(value, str) else value
+
+
 def variables_path(settings: Settings) -> Path:
     return settings.document_dir / "_variables.yml"
 
@@ -346,7 +455,7 @@ def _valid_group(group: Any) -> bool:
     if not isinstance(group, dict):
         return False
     record = group.get("provenance", {})
-    if not isinstance(record, dict):
+    if not isinstance(record, dict) or not all(isinstance(k, str) for k in record):
         return False
     inputs = record.get("inputs", {})
     if not isinstance(inputs, dict):
@@ -407,7 +516,10 @@ def _plain(values: Mapping[str, Any], where: str = "") -> dict[str, Any]:
                 "to print instead, e.g. fmt(x, 1)."
             )
         else:
-            result[key] = value
+            # Quarto can round YAML integers outside the exact binary64 range.
+            result[key] = (
+                str(value) if isinstance(value, int) and abs(value) >= 2**53 else value
+            )
     return result
 
 
@@ -417,8 +529,7 @@ def _publish(staged: Path, target: Path, yaml_tmp: Path, path: Path) -> None:
     if target.exists():
         target.rename(backup)
     try:
-        if staged.exists():
-            staged.rename(target)
+        staged.rename(target)
         os.replace(yaml_tmp, path)
     except BaseException:
         if target.exists():
@@ -428,6 +539,50 @@ def _publish(staged: Path, target: Path, yaml_tmp: Path, path: Path) -> None:
         raise
     if backup.exists():
         shutil.rmtree(backup)
+
+
+def _commit(settings: Settings, name: str, stage: Path, group: dict[str, Any]) -> None:
+    path = variables_path(settings)
+    out = settings.document_dir / "generated" / name
+    staged = stage / "outputs"
+    # Serialize only publication. Other notebooks can still compute and draw.
+    with FileLock(path.parent / ".doc-export.lock", timeout=60):
+        groups = read_variables(path)
+        groups[name] = group
+        ordered = {key: groups[key] for key in sorted(groups)}
+        notebooks = ", ".join(
+            group.get("provenance", {}).get("notebook", key)
+            for key, group in ordered.items()
+        )
+        text = VARIABLES_HEADER.format(notebooks=notebooks)
+        text += yaml.dump(
+            _quoted(ordered), Dumper=_Dumper, sort_keys=False, allow_unicode=True
+        )
+        yaml_tmp = stage / path.name
+        yaml_tmp.write_text(text, encoding="utf-8", newline="\n")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        _publish(staged, out, yaml_tmp, path)
+
+    print(
+        f"Published {_relative(path, settings.root)} ({name}), "
+        f"{_relative(out, settings.root)}/"
+    )
+
+
+@contextmanager
+def staged_run(notebook: Path, settings: Settings) -> Iterator[dict[str, str]]:
+    """Only the parent publishes, after the notebook exits successfully."""
+    name = notebook_name(notebook)
+    record = provenance(notebook, settings)
+    settings.document_dir.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=settings.document_dir, prefix=f".{name}-") as tmp:
+        stage = Path(tmp)
+        yield {RUN_VARIABLE: json.dumps({"stage": tmp, "record": record})}
+        receipt = stage / "group.json"
+        if not receipt.is_file() or (stage / "invalid").exists():
+            raise ValueError(f"{name} must call export(__file__, ...) exactly once.")
+        group = json.loads(receipt.read_text(encoding="utf-8"))
+        _commit(settings, name, stage, group)
 
 
 def export(
@@ -445,6 +600,7 @@ def export(
     - figures: {"timeseries": fig} -> generated/<notebook>/figures/ (svg, pdf, png)
     - inputs: data files the results depend on (their hashes are recorded)
 
+    Outputs count as up to date only when doc-compute runs the notebook.
     Pass `__file__` as notebook_file. Returns generated/<notebook>/.
     """
     notebook = Path(notebook_file).resolve()
@@ -458,14 +614,30 @@ def export(
     path = variables_path(settings)
     read_variables(path)  # fail early before writing any files
     root = settings.root
-    record = provenance(
-        notebook, settings, [p if Path(p).is_absolute() else root / p for p in inputs]
-    )
-
+    run = json.loads(os.environ.get(RUN_VARIABLE, "null"))
     out = settings.document_dir / "generated" / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=path.parent, prefix=f".{name}-") as tmp:
-        staged = Path(tmp) / "outputs"
+    workspace = (
+        nullcontext(run["stage"])
+        if run
+        else TemporaryDirectory(dir=path.parent, prefix=f".{name}-")
+    )
+    with workspace as tmp:
+        stage = Path(tmp)
+        staged = stage / "outputs"
+        source = _relative(notebook, root)
+        if run:
+            record = run["record"]
+            if record["notebook"] != source or staged.exists():
+                (stage / "invalid").touch()
+                raise ValueError(
+                    f"Expected exactly one export from {record['notebook']}."
+                )
+        else:
+            record = {"notebook": source, "run": INTERACTIVE}
+        staged.mkdir()
+        record["inputs"] = _input_hashes((root / p for p in inputs), root)
+        group = {**values, "provenance": record}
         header = (
             f"AUTO-GENERATED by {record['notebook']}. "
             f"Do not edit by hand; rerun: uv run doc-compute {name}"
@@ -477,25 +649,10 @@ def export(
         for key, fig in (figures or {}).items():
             write_figure(fig, staged / "figures" / f"fig_{key}", header)
 
-        # Serialize only publication. Other notebooks can still compute and draw.
-        with FileLock(path.parent / ".doc-export.lock", timeout=60):
-            groups = read_variables(path)
-            groups[name] = {**values, "provenance": record}
-            ordered = {key: groups[key] for key in sorted(groups)}
-            notebooks = ", ".join(
-                group.get("provenance", {}).get("notebook", key)
-                for key, group in ordered.items()
-            )
-            text = VARIABLES_HEADER.format(notebooks=notebooks)
-            text += yaml.safe_dump(ordered, sort_keys=False, allow_unicode=True)
-            yaml_tmp = Path(tmp) / path.name
-            yaml_tmp.write_text(text, encoding="utf-8", newline="\n")
-            if staged.exists():
-                out.parent.mkdir(parents=True, exist_ok=True)
-            _publish(staged, out, yaml_tmp, path)
-
-    destinations = [_relative(path, root) + f" ({name})"]
-    if tables or figures:
-        destinations.append(_relative(out, root) + "/")
-    print("Published " + ", ".join(destinations))
+        _write_manifest(staged, group)
+        if run:
+            (stage / "group.json").write_text(json.dumps(group), encoding="utf-8")
+        else:
+            _commit(settings, name, stage, group)
+            print(f"Interactive run; before you finish: uv run doc-compute {name}")
     return out

@@ -16,6 +16,7 @@ max-* limits are optional and only produce warnings.
 """
 
 import re
+import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -127,5 +128,10 @@ def notebook_name(path: Path) -> str:
         raise ValueError(
             f"Notebook name {name!r} is not allowed: use lowercase letters, digits "
             "and underscores, starting with a letter (and not 'provenance')."
+        )
+    if name in sys.stdlib_module_names:
+        raise ValueError(
+            f"Notebook name {name!r} is not allowed: Python has a module with this "
+            f"name, which the notebook would hide. Try '{name}_analysis'."
         )
     return name

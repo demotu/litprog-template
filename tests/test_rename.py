@@ -12,8 +12,7 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts/rename_project.py"
 if not SCRIPT.exists():  # deleted after renaming, as the script allows
     pytest.skip("scripts/rename_project.py was removed", allow_module_level=True)
-# The placeholder names come from the script: the rename rewrites this file
-# too, so writing them out here would break the test in renamed projects.
+# Keep exercising the same placeholder names in renamed projects.
 _names = runpy.run_path(str(SCRIPT))
 OLD_NAME, OLD_PACKAGE = _names["OLD_NAME"], _names["OLD_PACKAGE"]
 TEMPLATE_LICENSE = _names["TEMPLATE_LICENSE"]
@@ -63,11 +62,11 @@ def test_rename_updates_names_and_package(tmp_path):
     assert 'package = "src/weather_study"' in pyproject
     assert "weather_study" in (tmp_path / "notebooks/analysis.py").read_text()
     assert OLD_PACKAGE in (tmp_path / "document/_build/search.json").read_text()
-    # The template's license is not the project's: the project picks its own.
-    assert not (tmp_path / "LICENSE").exists()
-    assert "license" in first.stdout.lower()
-    # Its citation file describes the template, not the project.
-    assert not (tmp_path / "CITATION.cff").exists()
+    # These share template markers but are customized.
+    assert (
+        tmp_path / "LICENSE"
+    ).read_text() == f"{TEMPLATE_LICENSE}\n\nCopyright (c) 2026\n"
+    assert TEMPLATE_REPOSITORY in (tmp_path / "CITATION.cff").read_text()
     assert run().returncode != 0
 
 
@@ -87,6 +86,21 @@ def test_rename_keeps_a_license_and_citation_the_user_chose(tmp_path):
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "LICENSE").read_text().startswith("Creative Commons")
     assert (tmp_path / "CITATION.cff").read_text() == citation
+
+
+@template_only
+def test_rename_removes_only_the_template_readme_sections():
+    remove = _names["remove_template_sections"]
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    cleaned = remove(readme)
+    assert "\n## Credits\n" in cleaned
+    for gone in ("## License", "## Citation", "](LICENSE)", "CITATION.cff)", "zenodo"):
+        assert gone in readme and gone not in cleaned
+    own = "# Mine\n\n## License\n\nCC BY 4.0.\n\n## Citation\n\nCite my thesis.\n"
+    assert remove(own) == own
+    customized = readme.replace("## Citation", "My license notes.\n\n## Citation")
+    customized += "My citation notes.\n"
+    assert remove(customized) == customized
 
 
 @template_only
@@ -116,7 +130,7 @@ def test_pyproject_declares_no_license():
 
 
 def test_this_test_survives_the_rename():
-    """The rename rewrites every .py file, this one included."""
+    """Use the script as the source of placeholder names."""
     text = Path(__file__).read_text(encoding="utf-8")
     assert OLD_PACKAGE not in text and OLD_NAME not in text
 
@@ -165,6 +179,8 @@ def test_renamed_repo_stays_ruff_clean(tmp_path):
         text=True,
     )
     assert renamed.returncode == 0, renamed.stderr
+    for name in ("LICENSE", "CITATION.cff"):
+        assert not (dst / name).exists()
     checked = subprocess.run(
         [ruff, "check", "."], cwd=dst, capture_output=True, text=True
     )
@@ -173,3 +189,67 @@ def test_renamed_repo_stays_ruff_clean(tmp_path):
         [ruff, "format", "--check", "."], cwd=dst, capture_output=True, text=True
     )
     assert formatted.returncode == 0, formatted.stdout + formatted.stderr
+
+
+def test_rename_keeps_unrelated_files(tmp_path):
+    write(tmp_path, f"src/{OLD_PACKAGE}/__init__.py", "")
+    files = [
+        write(tmp_path, rel, f"{OLD_NAME} {OLD_PACKAGE}")
+        for rel in (
+            "data/raw/input.json",
+            "notes.md",
+            "tests/local.py",
+            "document/generated/one/hashes.json",
+            "document/_variables.yml",
+        )
+    ]
+    script = write(tmp_path, "scripts/rename_project.py", "")
+    shutil.copy(SCRIPT, script)
+    subprocess.run([sys.executable, script, "new-study"], check=True)
+    assert all(p.read_text() == f"{OLD_NAME} {OLD_PACKAGE}" for p in files)
+
+
+@pytest.mark.parametrize("name", ["analysis", "statistics", "numpy", "occupied"])
+def test_conflicts_rejected_before_any_writes(tmp_path, name):
+    write(tmp_path, f"src/{OLD_PACKAGE}/__init__.py", "")
+    write(tmp_path, "src/occupied/custom.py", "")
+    write(tmp_path, "notebooks/analysis.py", OLD_PACKAGE)
+    write(tmp_path, "uv.lock", '[[package]]\nname = "numpy"\n')
+    script = write(tmp_path, "scripts/rename_project.py", "")
+    shutil.copy(SCRIPT, script)
+    result = subprocess.run([sys.executable, script, name])
+    assert result.returncode != 0
+    assert (tmp_path / "notebooks/analysis.py").read_text() == OLD_PACKAGE
+    assert (tmp_path / "src" / OLD_PACKAGE).is_dir()
+
+
+def test_linked_template_file_never_overwritten(tmp_path):
+    other = write(tmp_path, "outside.txt", OLD_PACKAGE)
+    repo = tmp_path / "repo"
+    write(repo, f"src/{OLD_PACKAGE}/__init__.py", "")
+    try:
+        (repo / "README.md").symlink_to(other)
+    except OSError:
+        pytest.skip("cannot create symlinks here")
+    script = write(repo, "scripts/rename_project.py", "")
+    shutil.copy(SCRIPT, script)
+    assert subprocess.run([sys.executable, script, "weather-study"]).returncode != 0
+    assert other.read_text() == OLD_PACKAGE
+
+
+def test_rename_rolls_back_write_and_deletion(tmp_path, monkeypatch):
+    old = tmp_path / "src" / OLD_PACKAGE
+    old.mkdir(parents=True)
+    first = write(tmp_path, "README.md", OLD_NAME)
+    second = write(tmp_path, "LICENSE", "existing")
+
+    def denied(*args):
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(Path, "rename", denied)
+    with pytest.raises(PermissionError, match="locked"):
+        _names["apply_changes"](
+            old, old.with_name("new"), {first: b"new", second: None}
+        )
+    assert old.exists() and first.read_text() == OLD_NAME
+    assert second.read_text() == "existing"

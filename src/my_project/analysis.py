@@ -5,6 +5,7 @@ Replace this module with your own analysis code.
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from my_project.paths import DATA_RAW
@@ -28,9 +29,24 @@ MONTHS = tuple(name[:3] for name in MONTH_NAMES)
 
 
 def load_measurements(path: Path | None = None) -> pd.DataFrame:
-    """Read the measurements CSV, with `date` parsed as a datetime column."""
+    """Read a complete daily panel with one finite reading per site and day."""
     path = path or DATA_RAW / "measurements.csv"
-    return pd.read_csv(path, parse_dates=["date"])
+    df = pd.read_csv(path, dtype={"site": str, "temperature_c": float})
+    df["date"] = pd.to_datetime(df["date"], format="%Y-%m-%d")
+    if (
+        df.empty
+        or df[["date", "site"]].isna().any().any()
+        or (df["site"].str.strip() == "").any()
+    ):
+        raise ValueError("Each reading needs a date and a site.")
+    if not np.isfinite(df["temperature_c"]).all():
+        raise ValueError("Each temperature must be finite.")
+    if df.duplicated(["site", "date"]).any():
+        raise ValueError("Duplicate reading for the same site and date.")
+    days = (df["date"].max() - df["date"].min()).days + 1
+    if len(df) != days * df["site"].nunique():
+        raise ValueError("Missing daily reading for one or more sites.")
+    return df
 
 
 def summarize_by_site(df: pd.DataFrame) -> pd.DataFrame:

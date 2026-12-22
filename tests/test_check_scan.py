@@ -200,3 +200,13 @@ def test_documents_handles_null_appendices_and_exclusions(project):
     write(project, "document/draft.qmd", "y")
     write(project, "document/wip/notes.qmd", "z")
     assert [p.name for p in documents(load_settings(project))] == ["index.qmd"]
+
+
+def test_documents_of_a_listed_folder(project):
+    write(project, "document/_quarto.yml", "project:\n  render: [index.qmd, parts/]\n")
+    write(project, "document/index.qmd", "x")
+    write(project, "document/parts/b.qmd", "x")
+    write(project, "document/parts/deep/a.qmd", "x")
+    write(project, "document/parts/_draft.qmd", "x")
+    names = [p.name for p in documents(load_settings(project))]
+    assert names == ["index.qmd", "b.qmd", "a.qmd"]

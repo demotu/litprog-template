@@ -65,8 +65,8 @@ Figures: the path has no extension. Quarto adds .svg for PDF and HTML and
 
 ## Discussion
 
-Every site grew warmer from January to March; the supplementary material gives
-the monthly means. To change any result in this document, change the analysis
+The supplementary material gives the monthly means for each site.
+To change any result in this document, change the analysis
 and run `uv run doc-compute`: the text follows.
 
 ## References

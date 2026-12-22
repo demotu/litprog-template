@@ -24,7 +24,8 @@ it generalizes:
 - Renders are fast, and an analysis error can never break or change them.
 - The outputs are committed, so `git diff` shows exactly which numbers changed.
 - Freshness is checked, not assumed: the outputs record hashes of the
-  notebook, code, libraries and data that produced them.
+  notebook, code, libraries and data that produced them, and of the outputs
+  themselves, so a hand-edited number is caught too.
 
 ## How it works
 
@@ -36,6 +37,7 @@ notebooks/<name>.py (marimo), one or more
          document/_variables.yml             (its group of values + hashes)
          document/generated/<name>/tables/   (tbl_*.qmd)
          document/generated/<name>/figures/  (fig_*.svg, .pdf, .png)
+         document/generated/<name>/hashes.json  (to detect edited outputs)
                     │
                     ▼
 document/*.qmd (Quarto; never runs code)
@@ -50,7 +52,9 @@ document/_build/   PDF (Typst, no LaTeX needed), Word and HTML
 
 The example has two notebooks: `notebooks/analysis.py` feeds the main
 document (`document/index.qmd`) and `notebooks/supplementary.py` feeds
-`document/supplementary.qmd`.
+`document/supplementary.qmd`. Both expect one finite temperature per site
+per calendar day across the entire date range. The example loader rejects
+missing dates or sites, duplicate readings and gaps.
 
 ## One-time setup (each computer)
 
@@ -97,8 +101,11 @@ Quarto 1.11 or later, whichever copy you use.
    uv run --no-project python scripts/rename_project.py your-project-name
    ```
 
-   The script also deletes the template's `LICENSE`, so your project starts
-   without a license and you choose your own
+   Choose a name distinct from the notebooks, Python modules and installed
+   dependencies. The script updates the template sources, tests and project
+   configuration. It leaves data and generated outputs alone. It removes
+   unchanged copies of the template's `LICENSE`, `CITATION.cff` and their
+   README sections so you can choose your own license
    ([choosealicense.com](https://choosealicense.com) helps; papers and theses
    often use one license for the code and another, such as CC BY 4.0, for the
    text).
@@ -157,7 +164,8 @@ The chained line works in bash, zsh and PowerShell 7. Windows PowerShell 5.1
 has no `&&`: run the three commands one by one there.
 
 A notebook is also a plain script: `uv run python notebooks/analysis.py` runs
-it and writes its outputs, like `uv run doc-compute analysis`.
+it and writes its outputs. Only `uv run doc-compute` marks outputs as up to
+date, though: `doc-check` reports those of any other run as interactive.
 
 ## Writing day to day
 
@@ -170,7 +178,9 @@ it and writes its outputs, like `uv run doc-compute analysis`.
   the browser.
 - **Notebooks:** `uv run marimo edit notebooks` opens marimo's notebook list in
   the browser. marimo reruns dependent cells as you edit, so the export cell
-  rewrites the outputs whenever its inputs change.
+  rewrites the outputs whenever its inputs change. The editor may still hold
+  old code or data in memory, so these outputs are marked interactive: run
+  `uv run doc-compute --outdated` when you finish editing.
 
 Before rendering, Quarto runs `document/_freshness.ts`. The hook calls
 `uv run --no-sync --quiet doc-check --pre-render` in the existing environment.
@@ -197,11 +207,17 @@ The render still goes ahead; run the suggested command when you are ready.
 Values must be text or whole numbers: `fmt(x, decimals)` is the one place where
 numbers are formatted (`fmt(8504)` gives `8,504`). Groups nest:
 `{"stats": {"mean": "9.6"}}` becomes `{{< var analysis.stats.mean >}}`.
+The exporter quotes integers of magnitude 2⁵³ or greater to preserve every
+digit. Variable text can contain Markdown. The checker follows citations and
+cross-references in the values used in the document.
 
 ### Add a table
 
 1. Build a pandas DataFrame in the notebook, with the column names you want
-   printed.
+   printed. Only unnamed consecutive row numbers starting at zero can be
+   omitted automatically. Call `reset_index()` to print labels or
+   `reset_index(drop=True)` to discard them explicitly after filtering.
+   Column names and cells are literal text. Captions can use Markdown.
 2. Add it to the export call:
    `tables={"summary": Table(df, "Caption.", decimals=1)}`. `decimals` and
    `thousands` can also be dicts per column (e.g. `thousands={"Year": False}`).
@@ -232,7 +248,8 @@ numbers are formatted (`fmt(8504)` gives `8,504`). Groups nest:
 
 1. Copy `notebooks/supplementary.py` to a file such as `notebooks/chapter_2.py`.
    Start with a lowercase letter and use only lowercase letters, digits and
-   underscores (`[a-z][a-z0-9_]*`). The name `provenance` is reserved.
+   underscores (`[a-z][a-z0-9_]*`). The name `provenance` is reserved, and so
+   are the names of Python's own modules, such as `statistics` or `signal`.
    The name becomes
    the group in `_variables.yml` and the folder under `document/generated/`.
 2. Add it to the list in `pyproject.toml`:
@@ -256,10 +273,12 @@ and run `uv run doc-compute`.
 
 Pass the data files to the export call (`inputs=[DATA_RAW / "file.csv"]`). Their
 hashes are recorded, and `doc-check` warns when a file changed after the
-notebook last ran (an error with `uv run doc-check --strict`).
+notebook last ran (an error with `uv run doc-check --strict`). Don't change
+data files while `doc-compute` is running: they are hashed at the end of the run.
 
-Pre-render and `doc-compute --outdated` check notebook source, package code
-and runtime dependency versions. They skip input files so previews stay fast.
+Pre-render and `doc-compute --outdated` check notebook source, package code,
+runtime dependency versions and the outputs themselves. They skip input files
+so previews stay fast.
 After changing only data, run `uv run doc-compute` or name the affected notebook.
 
 ## Edited by hand, or generated
@@ -277,9 +296,12 @@ The first line of the variables file and each table identifies its source.
 Figures carry the same information in their metadata. The editor settings
 mark generated files read-only.
 
-Each export stages its files and locks the shared variables file during
-publication. If replacing the YAML fails, the exporter restores the previous
-tables and figures. Wait for computation to finish before rendering.
+Each notebook run stages its files separately. `doc-compute` publishes them
+only after exactly one export from the selected notebook and a successful
+exit. It locks the shared variables file during publication and restores
+the previous files if replacing the YAML fails. Commit each notebook's
+`hashes.json` with its outputs. It ties the files to the values and provenance
+in the YAML. Wait for computation to finish before rendering.
 
 ## What `doc-check` verifies
 
@@ -292,10 +314,12 @@ bibliography files and inline YAML `references`.
 | Rule | Level |
 |---|---|
 | A `{{< var >}}` key that is not in `_variables.yml` | error |
-| A citation key that is not in the bibliography, or a broken `@fig-` / `@tbl-` / `@eq-` cross-reference | error |
+| A citation key that is not in the bibliography, or a broken `@fig-` / `@tbl-` / `@eq-` / `@sec-` cross-reference | error |
 | An included file (or circular include) or a figure (including required output formats) that does not exist | error |
 | A notebook whose outputs are outdated (notebook, code in `src/` or library versions changed) | error (warning with `--allow-stale`) |
-| A group in `_variables.yml` that no listed notebook produces, or a listed notebook with no outputs | error |
+| Outputs exported outside `doc-compute` (from the marimo editor, for example) | error (warning with `--allow-stale`) |
+| Values, tables or figures edited, added or deleted by hand | error |
+| An unowned group in `_variables.yml` or directory in `generated/`, or a listed notebook with no outputs | error |
 | A label (`#fig-...`, `#tbl-...`) defined twice in one document | error |
 | A declared input file that changed (error with `--strict`) or is missing | warning |
 | Optional limits on words, abstract words and figures plus tables | warning |
@@ -347,7 +371,8 @@ tests; notebooks call it.
 [Quarto](https://quarto.org/) turns Markdown into PDF, Word and HTML, with
 citations, cross-references (`@fig-x`, `@tbl-x`, `@eq-x`) and equations. PDF
 output uses Typst, which Quarto includes, so no LaTeX installation is needed.
-Settings shared by all documents are in `document/_quarto.yml`.
+HTML uses native MathML for offline equations. All three formats use
+the same citation processor. Shared settings are in `document/_quarto.yml`.
 
 | Task | Command |
 |---|---|
@@ -396,7 +421,8 @@ the table above; nothing depends on make.
 ## Automatic checks (CI)
 
 On GitHub, every push and pull request runs, on macOS, Ubuntu and Windows: lint,
-formatting, tests, the marimo check, every notebook, a comparison of the
+formatting, tests, the marimo check, `doc-check --strict` on the committed
+outputs before recomputing, every notebook, a comparison of the
 recomputed values and tables with the committed ones, the render and
 `doc-check` (see the **Actions** tab and `.github/workflows/checks.yml`).
 
@@ -427,7 +453,8 @@ to run. AI assistants can use the entire workflow from a terminal.
   Interpreter** and choose `.venv`.
 - **Figures changed although the analysis did not.** Library upgrades can
   change figure files slightly. CI compares values and tables exactly. For
-  figures it checks filenames and ignores differences in file contents.
+  figures it verifies the committed bytes against their manifests, then checks
+  filenames across platforms because regenerated figure bytes can differ.
 
 ## Credits
 

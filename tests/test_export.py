@@ -206,3 +206,22 @@ def test_malformed_input_records(s, inputs):
     variables_path(s).write_text(f"one: {{provenance: {{inputs: {inputs}}}}}")
     with pytest.raises(ValueError, match="doc-compute"):
         read_variables(variables_path(s))
+
+
+def test_text_that_looks_like_a_number_is_quoted(s, one):
+    """Quarto (YAML 1.2) would print an unquoted 1e-05 as 1.0e-5."""
+    export(one, {"p": "1e-05", "g": {"o": "0o17"}, "n": 3}, settings=s)
+    text = variables_path(s).read_text(encoding="utf-8")
+    assert "p: '1e-05'" in text and "o: '0o17'" in text and "n: 3" in text
+    group = read_variables(variables_path(s))["one"]
+    assert group["p"] == "1e-05" and group["n"] == 3
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_integer_variable_precision_boundary(s, one, sign):
+    small = sign * (2**53 - 1)
+    big = sign * 2**53
+    export(one, {"small": small, "nested": {"big": big}}, settings=s)
+    group = read_variables(variables_path(s))["one"]
+    assert group["small"] == small
+    assert group["nested"]["big"] == str(big)

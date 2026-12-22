@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from my_project.literate import export, staged_run
+
 LOCK_TEXT = """\
 version = 1
 requires-python = ">=3.12"
@@ -46,7 +48,10 @@ package = "src/demo"
 
 # A stand-in notebook: a plain script that leaves a marker file when it runs.
 NOTEBOOK_TEXT = (
-    'from pathlib import Path\n\nPath(__file__).with_suffix(".ran").write_text("ok")\n'
+    "from pathlib import Path\n"
+    "from my_project.literate import export\n"
+    'Path(__file__).with_suffix(".ran").write_text("ok")\n'
+    "export(__file__, {})\n"
 )
 
 
@@ -56,6 +61,14 @@ def write(root: Path, rel: str, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
+
+
+def publish(notebook: Path, variables, *, settings, **kwargs) -> Path:
+    """`export` as it works in a doc-compute run, so the outputs are fresh."""
+    with staged_run(notebook, settings) as env, pytest.MonkeyPatch.context() as patch:
+        for name, value in env.items():
+            patch.setenv(name, value)
+        return export(notebook, variables, settings=settings, **kwargs)
 
 
 @pytest.fixture

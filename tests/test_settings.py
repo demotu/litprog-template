@@ -41,7 +41,7 @@ def test_find_root_walks_up(project):
     assert find_root(project / "document") == project
 
 
-@pytest.mark.parametrize("name", ["Bad-Name", "provenance", "2nd"])
+@pytest.mark.parametrize("name", ["Bad-Name", "provenance", "2nd", "signal", "random"])
 def test_notebook_name_rejects(name):
     with pytest.raises(ValueError):
         notebook_name(Path(f"{name}.py"))

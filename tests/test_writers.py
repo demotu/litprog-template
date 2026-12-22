@@ -155,3 +155,16 @@ def test_large_integers_are_exact():
     assert fmt(np.int64(n), 2, thousands=False) == "9007199254740993.00"
     df = pd.DataFrame({"id": [n]})
     assert fmt(n) in table_markdown(Table(df, "IDs"), "tbl-ids")
+
+
+def test_table_rejects_labels_in_the_index():
+    df = pd.DataFrame({"site": ["a", "b", "b"], "t": [1.0, 2.0, 3.0]})
+    filtered = df[df["t"] > 1]
+    ids = pd.DataFrame({"mean": [1.2, 3.4]}, index=[101, 205])
+    for labelled in (df.groupby("site").mean(), df[["t"]].describe(), filtered, ids):
+        with pytest.raises(ValueError, match="reset_index"):
+            table_markdown(Table(labelled, "Cap."), "tbl-x")
+    assert "| b | 3.0 |" in table_markdown(
+        Table(filtered.reset_index(drop=True), "Cap."), "tbl-x"
+    )
+    assert "| 101 | 1.2 |" in table_markdown(Table(ids.reset_index(), "Cap."), "tbl-x")

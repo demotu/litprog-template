@@ -55,7 +55,9 @@ interactive servers for humans; don't run them unless asked.
    YAML abstract.
 3. **Never edit generated files** (`document/_variables.yml`,
    `document/generated/`). Change the notebook or the code and run
-   `uv run doc-compute <name>`.
+   `uv run doc-compute <name>`. `doc-check` detects hand edits, and accepts
+   only outputs written by `doc-compute` (not by a marimo session or
+   `python notebooks/<name>.py`).
 4. **To add a value:** add a key to the `variables` dict passed to `export`
    in the notebook's last cell. Values are the text to print, made with
    `fmt(x, decimals)` (or a string, or an int; never a float or bool). Keys are
@@ -64,7 +66,7 @@ interactive servers for humans; don't run them unless asked.
 5. **To add a table:** pass `tables={"<key>": Table(df, "Caption.")}` to
    `export`; include it with
    `{{< include generated/<notebook>/tables/tbl_<key>.qmd >}}` and cite it as
-   `@tbl-<key>`.
+   `@tbl-<key>`. Labels in the DataFrame's index are refused: `reset_index()`.
 6. **To add a figure:** write a function in `src/my_project/plots.py` that
    returns a `matplotlib.figure.Figure` (object-oriented API, no `pyplot`),
    with a test. Pass `figures={"<key>": fig}` to `export`; reference it
@@ -72,7 +74,8 @@ interactive servers for humans; don't run them unless asked.
    `![Caption.](generated/<notebook>/figures/fig_<key>){#fig-<key>}` and cite
    it as `@fig-<key>`.
 7. **To add a notebook:** copy an existing one to `notebooks/<name>.py`
-   (use `[a-z][a-z0-9_]*` and avoid the reserved name `provenance`), add it
+   (use `[a-z][a-z0-9_]*` and avoid `provenance` and the names of
+   Python's standard modules, such as `statistics`), add it
    to `[tool.doc-check] notebooks` in `pyproject.toml`, and run
    `uv run doc-compute <name>`. Table and figure names must not clash with
    other notebooks feeding the same document.

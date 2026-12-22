@@ -15,9 +15,9 @@ def measurements(tmp_path):
     path.write_text(
         "date,site,temperature_c\n"
         + "".join(
-            f"2026-{month:02d}-01,{site},{month}.0\n"
+            f"{date:%Y-%m-%d},{site},{date.month}.0\n"
             for site in ("coast", "north", "valley")
-            for month in (3, 1, 2)
+            for date in reversed(pd.date_range("2026-01-01", "2026-03-01"))
         ),
         encoding="utf-8",
     )
@@ -28,6 +28,31 @@ def test_load_measurements_has_expected_columns(measurements):
     df = measurements
     assert list(df.columns) == ["date", "site", "temperature_c"]
     assert pd.api.types.is_datetime64_any_dtype(df["date"])
+
+
+@pytest.mark.parametrize(
+    ("extra", "problem"),
+    [
+        ("2026-01-01,north,2", "Duplicate"),
+        ("2026-01-03,north,2", "Missing"),
+        ("2026-01-02,south,2", "Missing"),
+        ("2026-01-02,north,inf", "finite"),
+        ("2026-01-02,north,", "finite"),
+        ("2026-01-02, ,2", "site"),
+        (",north,2", "date"),
+    ],
+)
+def test_reject_invalid_panel(tmp_path, extra, problem):
+    path = tmp_path / "data.csv"
+    path.write_text(f"date,site,temperature_c\n2026-01-01,north,3\n{extra}\n")
+    with pytest.raises(ValueError, match=problem):
+        load_measurements(path)
+
+
+def test_cooling_site(tmp_path):
+    path = tmp_path / "data.csv"
+    path.write_text("date,site,temperature_c\n2026-01-31,a,3\n2026-02-01,a,1\n")
+    assert list(monthly_means(load_measurements(path))["mean"]) == [3, 1]
 
 
 def test_summarize_by_site():
